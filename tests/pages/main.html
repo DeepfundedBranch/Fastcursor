@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Main page</title>
+<style>
+  .cover { position: relative; width: 200px; height: 30px; }
+  .cover > div { position: absolute; inset: 0; background: #ccc; }
+  .cover > button { position: absolute; inset: 0; }
+  .sr { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+  body { margin: 8px; font: 14px sans-serif; }
+</style>
+</head>
+<body>
+<p id="log">start</p>
+<div>
+  <button id="save" onclick="log('save')" title="Saves the file">Save   <span onclick="void 0">all</span></button>
+  <button id="off" disabled>Disabled one</button>
+  <button aria-label="Close" onclick="log('close')">x</button>
+  <button aria-labelledby="part1 part2">y</button><span id="part1">Send</span> <span id="part2">message</span>
+  <button id="count" onclick="log('click ' + event.detail)" oncontextmenu="log('right'); return false"
+    onauxclick="if (event.button === 1) log('middle')">Counter</button>
+  <a href="second.html">Second page</a>
+  <a href="second.html" target="_blank">New tab</a>
+  <a href="second.html"><img alt="Picture link" width="20" height="20"></a>
+  <div role="button" tabindex="0" onclick="log('div button')">Div button</div>
+</div>
+<div>
+  <button style="display:none">Hidden 1</button>
+  <button style="visibility:hidden">Hidden 2</button>
+  <button style="opacity:0">Hidden 3</button>
+  <button style="width:0;height:0;padding:0;border:0;overflow:hidden">Hidden 4</button>
+  <input type="hidden" name="Hidden 5">
+</div>
+<div class="cover"><button id="covered">Covered</button><div></div></div>
+<div>
+  <label>Full name <input id="name" oninput="log('input ' + this.value)" onfocus="focusCount++"></label>
+  <label for="mail">E-mail</label> <input id="mail" type="email" value="old@example.com">
+  <input id="search" placeholder="Search here">
+  <textarea id="notes" aria-label="Notes" rows="3"></textarea>
+  <div id="editor" contenteditable="true" aria-label="Editor" style="border:1px solid; min-height:20px"></div>
+  <input id="fixed" aria-label="Fixed" readonly value="fixed">
+  <input id="day" type="date" aria-label="Day">
+</div>
+<div>
+  <input id="pw" type="password" aria-label="Password" value="hunter2">
+  <input id="code" aria-label="Code" autocomplete="one-time-code" value="123456">
+  <input id="shown" type="password" aria-label="Shown password" value="hunter3">
+</div>
+<div>
+  <label for="country">Country</label>
+  <select id="country" onchange="log('country ' + this.value)">
+    <option value="de">Germany</option><option value="at">Austria</option><option value="ch">Switzerland</option>
+  </select>
+  <label><input type="checkbox" id="agree" onchange="log('agree ' + this.checked)"> I agree</label>
+  <input class="sr" type="checkbox" id="styled" onchange="log('styled ' + this.checked)"><label for="styled">Styled box</label>
+</div>
+<div>
+  <button onclick="alert('Hello there'); log('after alert')">Alert</button>
+  <button onclick="log('confirmed ' + confirm('Delete everything?'))">Confirm</button>
+  <button onclick="log('answer ' + prompt('Your name?', 'Bob'))">Prompt</button>
+  <button onclick="setTimeout(() => log('late'), 30); setTimeout(() => log('later'), 70)">Late change</button>
+  <button onclick="later('second.html')">Late navigation</button>
+  <button onclick="animate()">Animate</button>
+  <button onclick="open('second.html', 'popup', 'width=300,height=300')">Popup</button>
+</div>
+<div style="cursor:pointer"><span>Plain div</span></div>
+<fast-card id="host"></fast-card>
+<div style="height:2000px"></div>
+<button id="far" onclick="log('far')">Far away</button>
+<script>
+  let focusCount = 0;
+  const log = text => { document.getElementById('log').textContent = text; };
+  const later = url => setTimeout(() => { location.href = url; }, 20);
+  const animate = () => {
+    const box = document.getElementById('host');
+    let n = 0;
+    const frame = () => { box.style.opacity = String(0.5 + (n++ % 50) / 100); requestAnimationFrame(frame); };
+    frame();
+  };
+  customElements.define('fast-card', class extends HTMLElement {
+    connectedCallback() {
+      const root = this.attachShadow({mode: 'open'});
+      root.innerHTML = '<button id="inner">Shadow button</button> <input aria-label="Shadow field"> '
+        + '<input type="password" aria-label="Shadow password">';
+      root.getElementById('inner').onclick = () => log('shadow');
+    }
+  });
+</script>
+</body>
+</html>

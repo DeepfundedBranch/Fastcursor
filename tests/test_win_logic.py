@@ -1,0 +1,530 @@
+"""The parts of fastcursor.win that need no Windows. The rest is tested in tests/windows on a real desktop.
+
+UI Automation is replaced here by a small tree of `Node`s with the same methods as the COM objects.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
+
+import pytest
+
+from fastcursor import locate
+from fastcursor.errors import ActionFailed, Blocked, TargetNotFound
+from fastcursor.model import Element, Rect, Target, WindowInfo
+from fastcursor.win import apps, desktop, screen, uia
+
+FRAME = Rect(0, 0, 800, 600)
+WINDOW = WindowInfo(1, "Test", "test.exe", 10, FRAME)
+MENU = 2  # window handle of an open menu
+
+
+# A fake of UI Automation
+
+
+def com_error(code: int) -> uia.COMError:
+    error = uia.COMError(code - (1 << 32), "", (None,) * 5)
+    error.hresult = code - (1 << 32)
+    return error
+
+
+class Node:
+    """An element, a pointer to it and its cached copy at the same time."""
+
+    def __init__(self, role, name="", id="", at=(10, 10, 90, 30), children=(), patterns=None):
+        self.role, self.patterns, self.children, self.parent = role, patterns or {}, list(children), None
+        for child in self.children:
+            child.parent = self
+        self.props = {
+            uia._TYPE: uia.CONTROL_TYPES[role], uia._NAME: name, uia._ID: id, uia._ENABLED: True,
+            uia._CONTROL: True, uia._OFFSCREEN: False, uia._PASSWORD: False, uia._FOCUSED: False, uia._VALUE: "",
+            uia._CAN_INVOKE: "Invoke" in self.patterns, uia._FOCUSABLE: False, uia._HWND: None, uia._PID: 10,
+        }  # fmt: skip
+        self.at, self.log, self.error, self.app = at, [], None, None
+
+    CachedName = property(lambda s: s.props[uia._NAME] or None)  # COM gives None for an empty string
+    CachedAutomationId = property(lambda s: s.props[uia._ID] or None)
+    CachedControlType = property(lambda s: s.props[uia._TYPE])
+    CachedIsEnabled = property(lambda s: int(s.props[uia._ENABLED]))
+    CachedIsOffscreen = property(lambda s: int(s.props[uia._OFFSCREEN]))
+    CachedIsPassword = property(lambda s: int(s.props[uia._PASSWORD]))
+    CachedHasKeyboardFocus = property(lambda s: int(s.props[uia._FOCUSED]))
+    CachedProcessId = property(lambda s: s.props[uia._PID])
+    CachedNativeWindowHandle = property(lambda s: s.props[uia._HWND])
+    CachedBoundingRectangle = property(
+        lambda s: SimpleNamespace(left=s.at[0], top=s.at[1], right=s.at[2], bottom=s.at[3])
+    )
+
+    def GetCachedPropertyValue(self, number):
+        assert not (number == uia._VALUE and self.props[uia._PASSWORD]), "read the value of a password field"
+        return self.props.get(number)
+
+    GetCurrentPropertyValue = GetCachedPropertyValue
+
+    def BuildUpdatedCache(self, request):
+        if self.error:
+            raise self.error
+        return self
+
+    def GetCachedPattern(self, number):
+        name = next(n for n, i in uia.PATTERNS.items() if i == number)
+        methods = self.patterns.get(name)
+        return methods and SimpleNamespace(QueryInterface=lambda _: SimpleNamespace(**methods))
+
+    GetCurrentPattern = GetCachedPattern
+
+    def GetClickablePoint(self):
+        return SimpleNamespace(x=self.at[0] + 1, y=self.at[1] + 1), 1
+
+    def SetFocus(self):
+        self.app.focus = self
+
+    def FindAllBuildCache(self, scope, condition, request):
+        assert scope == uia._DESCENDANTS
+        found = [n for n in self.walk() if n is not self and condition(n)]
+        return SimpleNamespace(Length=len(found), GetElement=found.__getitem__) if found else None
+
+    def walk(self):
+        yield self
+        for child in self.children:
+            yield from child.walk()
+
+
+class Program:
+    """Stands for IUIAutomation. `trees` maps a window handle to its root node."""
+
+    def __init__(self, trees: dict[int, Node]):
+        self.trees, self.focus, self.reads = trees, None, 0
+        for root in trees.values():
+            for node in root.walk():
+                node.app = self
+        self.ControlViewWalker = SimpleNamespace(GetParentElement=lambda n: n.parent)
+
+    def CreateCacheRequest(self):
+        return SimpleNamespace(AddProperty=lambda n: None, AddPattern=lambda n: None)
+
+    def CreatePropertyCondition(self, prop, value):
+        return lambda node: node.props.get(prop) == value
+
+    def CreatePropertyConditionEx(self, prop, value, flags):
+        assert flags == 1
+        return lambda node: node.props[prop].casefold() == value.casefold()
+
+    def CreateAndCondition(self, a, b):
+        return lambda node: a(node) and b(node)
+
+    def CreateOrCondition(self, a, b):
+        return lambda node: a(node) or b(node)
+
+    def ElementFromHandle(self, hwnd):
+        self.reads += 1
+        if hwnd not in self.trees:
+            raise com_error(uia._NOT_AVAILABLE)
+        return self.trees[hwnd]
+
+    def GetFocusedElement(self):
+        return self.focus
+
+    def GetFocusedElementBuildCache(self, request):
+        return self.focus
+
+    def CompareElements(self, a, b):
+        return int(a is b)
+
+
+@pytest.fixture
+def make(monkeypatch):
+    """make(*nodes, menu=[...]) -> (Uia, layers)"""
+    with ThreadPoolExecutor(4) as pool:
+
+        def build(*nodes, menu=None):
+            trees = {WINDOW.handle: Node("window", "Test", children=nodes)}
+            if menu:
+                trees = {MENU: Node("menu", children=menu), **trees}
+            program = Program(trees)
+            monkeypatch.setattr(uia, "_connect", lambda: (SimpleNamespace(**_INTERFACES), program))
+            return uia.Uia(pool, lambda: program.focus), [(hwnd, FRAME) for hwnd in trees]
+
+        yield build
+
+
+_INTERFACES = {f"IUIAutomation{name}Pattern": None for name in uia.PATTERNS}
+
+
+def element(role, name="", at=(10, 10, 90, 30), **kw):
+    return Element(role, name, rect=Rect(*at), **kw)
+
+
+def logs(node, text):
+    return lambda *args: node.log.append(text)
+
+
+# Pure functions
+
+
+def test_roles_follow_the_numbers_of_the_control_types():
+    known = {50000: "button", 50004: "edit", 50005: "link", 50007: "listitem", 50011: "menuitem", 50013: "radio",
+             50018: "tablist", 50019: "tab", 50020: "text", 50024: "treeitem", 50029: "dataitem", 50030: "document",
+             50031: "splitbutton", 50033: "pane", 50040: "appbar"}  # fmt: skip
+    assert {number: uia.ROLES[number] for number in known} == known
+    assert uia.INTERACTIVE <= uia.CONTROL_TYPES.keys() and uia._CONTAINERS <= uia.CONTROL_TYPES.keys()
+
+
+def test_reading_order_goes_line_by_line():
+    names = [
+        element("button", "right", (300, 10, 380, 40)),
+        element("list", "tall list", (10, 100, 200, 500)),
+        element("edit", "left", (10, 14, 200, 34)),  # a bit lower than its neighbour, but the same line
+        element("button", "next to the list", (210, 105, 300, 135)),
+        element("button", "bottom", (10, 510, 90, 530)),
+    ]
+    order = [e.name for e in uia.reading_order(names)]
+    assert order == ["left", "right", "tall list", "next to the list", "bottom"]
+
+
+def test_visible_drops_what_has_no_size_or_lies_outside():
+    inside, edge = element("button", "a"), element("button", "b", (-50, 0, 10, 20))
+    gone = [element("button", "c", (0, 0, 0, 0)), element("button", "d", (900, 10, 950, 30))]
+    assert uia.visible([inside, edge, *gone], FRAME) == [inside, edge]
+    assert uia.visible([Element("button", "no rect")], None) == []
+
+
+def test_useful_drops_containers_scroll_bars_and_wrappers():
+    keep = [element("button", "Save"), element("edit"), element("custom", "Card", (1, 1, 5, 5))]
+    noise = [
+        element("pane", "Toolbar"),
+        element("custom"),  # focusable, but nobody could name it
+        element("button", "Page down", automation_id="DownPageButton"),
+    ]
+    assert uia.useful([*noise, *keep]) == keep
+    wrapper, button = element("group", "Save"), element("button", "Save")
+    assert uia.useful([wrapper, button]) == [button]
+
+
+def test_same_text_ignores_the_kind_of_line_end():
+    assert uia.same_text("a\r\nb\rc", "a\nb\nc") and not uia.same_text("a", "b")
+
+
+def test_struct_sizes():
+    if ctypes.sizeof(ctypes.c_void_p) == 8:
+        assert ctypes.sizeof(apps.SHELLEXECUTEINFOW) == 112
+    assert ctypes.sizeof(screen.MONITORINFO) == 40
+
+
+def test_parse_the_app_list():
+    rows = [
+        {"Name": "Notepad", "AppID": "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"},
+        {"Name": "Übersicht", "AppID": r"{6D809377-6AF0-444B-8957-A3773F02200E}\x\x.exe"},
+        {"Name": "notepad", "AppID": "second one"},
+        {"Name": "Uninstall Foo", "AppID": "danger"},
+        {"Name": None, "AppID": "x"},
+    ]
+    found = apps.parse(json.dumps(rows))
+    assert [a.name for a in found] == ["Notepad", "Übersicht"]
+    assert apps.parse(json.dumps(rows[0])) == found[:1]
+    assert apps.parse("  ") == []
+    with pytest.raises(ValueError):
+        apps.parse("Get-StartApps : not recognized")
+
+
+# Reading
+
+
+def test_elements_are_sorted_and_menus_come_first(make):
+    reader, layers = make(
+        Node("text", "Just a label"),
+        Node("button", "B", at=(200, 10, 280, 30)),
+        Node("button", "A", at=(10, 10, 90, 30)),
+        menu=[Node("menuitem", "Open")],
+    )
+    assert [e.name for e in reader.elements(WINDOW, layers)] == ["Open", "A", "B"]
+
+
+def test_a_menu_that_is_also_listed_inside_the_window_counts_once(make):
+    reader, layers = make(Node("menuitem", "Open"), Node("button", "A", at=(10, 40, 90, 60)), menu=[Node("menuitem", "Open")])
+    assert [e.name for e in reader.elements(WINDOW, layers)] == ["Open", "A"]
+
+
+def test_text_is_read_in_dialogs_and_when_there_is_nothing_else(make):
+    reader, layers = make(Node("text", "Delete the file?"), Node("button", "Yes", at=(10, 50, 90, 70)))
+    assert [e.role for e in reader.elements(WINDOW, layers)] == ["button"]
+    assert [e.role for e in reader.elements(WINDOW, layers, with_text=True)] == ["text", "button"]
+    reader, layers = make(Node("text", "Loading"))
+    assert [e.name for e in reader.elements(WINDOW, layers)] == ["Loading"]
+
+
+def test_a_row_without_a_name_is_called_by_its_first_text(make):
+    row = Node("listitem", at=(0, 100, 300, 140))
+    texts = [Node("text", "Playing chess", at=(50, 120, 150, 138)), Node("text", "Anna", at=(50, 101, 90, 118))]
+    reader, layers = make(row, *texts, Node("text", "elsewhere", at=(0, 0, 50, 20)))
+    [found] = reader.elements(WINDOW, layers)
+    assert (found.role, found.name) == ("listitem", "Anna")
+    assert reader.find(Target(role="listitem", name="Anna"), WINDOW, layers, False) == found
+    assert reader.refresh(found).name == "Anna"
+
+
+def test_password_values_are_never_read(make):
+    secret = Node("edit", "Password")
+    secret.props.update({uia._PASSWORD: True, uia._VALUE: "secret"})  # Node raises when somebody reads the value
+    reader, layers = make(secret)
+    [found] = reader.elements(WINDOW, layers)
+    assert found.password and found.value == ""
+    secret.app.focus = secret
+    assert reader.focused(WINDOW).value == ""
+
+
+def test_find_prefers_the_id_then_the_name(make):
+    reader, layers = make(
+        Node("text", "Name", at=(10, 10, 50, 30)),
+        Node("edit", "Name", id="name", at=(60, 10, 200, 30)),
+        Node("button", "Save", id="save", at=(10, 50, 90, 70)),
+        Node("button", "Save as…", at=(100, 50, 190, 70)),
+        Node("text", "ready", id="status", at=(10, 90, 90, 110)),
+    )
+    find = lambda **kw: reader.find(Target(**kw), WINDOW, layers, False)  # noqa: E731
+    assert find(automation_id="save", role="button", name="Speichern").name == "Save"
+    assert find(name="name").role == "edit"  # not the label in front of it
+    assert find(role="text", name="Name").role == "text"
+    assert find(automation_id="status").name == "ready"
+    assert find(role="button", name="Save as").name == "Save as…"  # only equal after locate.norm, so the slow way
+    assert find(role="button", name="Print") is None
+    assert find(automation_id="nothing") is None
+
+
+def test_find_agrees_with_locate_best(make):
+    twins = [Node("button", "Delete", at=(10, y, 90, y + 20)) for y in (300, 100, 200)]
+    reader, layers = make(*twins)
+    target = Target(role="button", name="delete")
+    assert reader.find(target, WINDOW, layers, False).rect.top == 100
+    assert locate.best(target, reader.elements(WINDOW, layers)).rect.top == 100
+
+
+def test_a_menu_that_closes_while_it_is_read_is_no_error(make):
+    reader, layers = make(Node("button", "A"))
+    assert [e.name for e in reader.elements(WINDOW, [(99, FRAME), *layers])] == ["A"]
+
+
+def test_refresh(make):
+    node = Node("button", "A")
+    reader, layers = make(node)
+    [found] = reader.elements(WINDOW, layers)
+    node.props[uia._NAME] = "B"
+    assert reader.refresh(found).name == "B"
+    node.props[uia._OFFSCREEN] = True
+    assert reader.refresh(found) is None
+    node.props[uia._OFFSCREEN], node.error = False, com_error(uia._NOT_AVAILABLE)
+    assert reader.refresh(found) is None
+    node.error = com_error(uia._TIMEOUT)
+    with pytest.raises(ActionFailed, match="does not answer"):
+        reader.refresh(found)
+
+
+# Acting
+
+
+def click(make, node):
+    reader, layers = make(node)
+    return reader.click(reader.elements(WINDOW, layers)[0])
+
+
+def with_patterns(role, **patterns):
+    node = Node(role, "X", patterns=patterns)
+    for name, methods in patterns.items():
+        patterns[name] = {method: logs(node, f"{name}.{method}") for method in methods}
+    return node
+
+
+ALL = {
+    "Invoke": ["Invoke"], "SelectionItem": ["Select"], "Toggle": ["Toggle"],
+    "ExpandCollapse": ["Expand", "Collapse"], "LegacyIAccessible": ["DoDefaultAction"],
+}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("role", "names", "state", "method"),
+    [
+        ("button", ALL, 0, "invoke"),
+        ("listitem", ALL, 0, "select"),
+        ("tab", ["SelectionItem"], 0, "select"),
+        ("checkbox", ["Toggle", "ExpandCollapse"], 0, "toggle"),
+        ("combobox", ["ExpandCollapse"], 0, "expand"),
+        ("combobox", ["ExpandCollapse"], 1, "collapse"),
+        ("treeitem", ["ExpandCollapse"], 3, None),
+        ("button", ["LegacyIAccessible"], 0, None),  # without a default action
+        ("button", [], 0, None),
+    ],
+)
+def test_click_picks_the_pattern_that_fits(make, role, names, state, method):
+    node = with_patterns(role, **{name: ALL[name] for name in names})
+    node.props[uia._EXPANDED] = state
+    assert click(make, node) == method
+    assert len(node.log) == (1 if method else 0)
+
+
+def test_click_uses_the_default_action_when_there_is_one(make):
+    node = with_patterns("button", LegacyIAccessible=["DoDefaultAction"])
+    node.props[uia._DEFAULT_ACTION] = "Press"
+    assert click(make, node) == "default_action"
+
+
+def test_click_does_not_wait_for_the_dialog_that_it_opened(make):
+    closed = threading.Event()
+
+    def opens_a_dialog():
+        node.app.focus = "dialog"  # `on_top` of the fixture reads this
+        closed.wait(5)
+
+    node = Node("button", "Delete…", patterns={"Invoke": {"Invoke": opens_a_dialog}})
+    try:
+        assert click(make, node) == "invoke"
+        assert not closed.is_set()
+    finally:
+        closed.set()
+
+
+def test_errors_of_a_click(make):
+    def fail(code):
+        def action():
+            raise com_error(code)
+
+        return Node("button", "X", patterns={"Invoke": {"Invoke": action}})
+
+    assert click(make, fail(uia._TIMEOUT)) == "invoke"
+    assert click(make, fail(uia._NOT_AVAILABLE)) == "invoke"  # it closed its own window
+    assert click(make, fail(0x80040204)) is None  # not supported after all, so a real click has to do it
+    with pytest.raises(ActionFailed, match="0x80004005"):
+        click(make, fail(0x80004005))
+    disabled = with_patterns("button", Invoke=["Invoke"])
+    disabled.props[uia._ENABLED] = False
+    with pytest.raises(ActionFailed, match="disabled"):
+        click(make, disabled)
+    gone = Node("button", "X")
+    reader, layers = make(gone)
+    [found] = reader.elements(WINDOW, layers)
+    gone.error = com_error(uia._NOT_AVAILABLE)
+    with pytest.raises(TargetNotFound):
+        reader.click(found)
+
+
+def test_set_value(make):
+    state = SimpleNamespace(CurrentValue="old")
+    node = Node("edit", "Name")
+    node.GetCachedPattern = lambda n: n == uia.PATTERNS["Value"] and SimpleNamespace(QueryInterface=lambda _: state)
+    state.SetValue = lambda text: setattr(state, "CurrentValue", text.replace("\n", "\r\n"))
+    node.props.update({uia._READ_ONLY: False, uia._HWND: 77})
+    reader, layers = make(node)
+    [found] = reader.elements(WINDOW, layers)
+    assert reader.set_value(found, "a\nb", lambda hwnd: hwnd == 77)
+    assert not reader.set_value(found, "x", lambda hwnd: False)
+    state.SetValue = lambda text: None  # a field that ignores it
+    assert not reader.set_value(found, "x", lambda hwnd: True)
+    node.props[uia._READ_ONLY] = True
+    assert not reader.set_value(found, "x", lambda hwnd: True)
+
+
+def test_focus_counts_when_a_part_of_the_element_has_it(make):
+    inner = Node("edit", "inner")
+    outer, other = Node("combobox", "outer", children=[inner]), Node("button", "other", at=(10, 50, 90, 70))
+    reader, layers = make(outer, other)
+    found = {e.name: e for e in reader.elements(WINDOW, layers)}
+    inner.app.focus = inner
+    assert reader._has_focus(found["outer"].handle) and not reader._has_focus(found["other"].handle)
+    assert reader.focus(found["other"]) and inner.app.focus is other
+
+
+@pytest.mark.parametrize(("direction", "amounts"), [("down", (2, 4)), ("up", (2, 1)), ("right", (4, 2))])
+def test_scroll_takes_the_largest_area(make, direction, amounts):
+    calls = []
+    small, large = Node("list", "small", at=(0, 0, 50, 50)), Node("list", "large", at=(0, 100, 500, 500))
+    for node in (small, large):
+        node.props.update({uia._SCROLLS_X: True, uia._SCROLLS_Y: True})
+        node.patterns = {"Scroll": {"Scroll": lambda *a, node=node: calls.append((node, a))}}
+    row = Node("listitem", "row", at=(0, 0, 40, 10))
+    small.children, row.parent = [row], small
+    reader, layers = make(small, large)
+    assert reader.scroll(direction, 2, None, WINDOW.handle)
+    assert calls == [(large, amounts)] * 6
+    calls.clear()
+    [found] = [e for e in reader.elements(WINDOW, layers) if e.name == "row"]
+    assert reader.scroll(direction, 1, found, WINDOW.handle) and calls[0][0] is small
+
+
+# Putting it together
+
+
+@pytest.fixture
+def pc(monkeypatch):
+    """A WindowsDesktop with recorded input, one window in front and no Windows below it."""
+    me = object.__new__(desktop.WindowsDesktop)
+    me.calls, me.fresh, me.covered, me._seen = [], None, False, set()
+    log = lambda name: lambda *a: me.calls.append((name, *a))  # noqa: E731
+    fake = SimpleNamespace(
+        refresh=lambda e: me.fresh or e, click=lambda e: "invoke", focus=lambda e: True, focused=lambda w, text: None,
+        clickable_point=lambda e: (e.rect.left, e.rect.top), set_value=lambda e, text, allowed: False,
+        scroll=lambda *a: False, elements=lambda *a: [],
+    )  # fmt: skip
+    monkeypatch.setattr(desktop.WindowsDesktop, "uia", fake)
+    monkeypatch.setattr(
+        desktop, "user_input", SimpleNamespace(**{n: log(n) for n in "click press type_unicode wheel".split()})
+    )
+    monkeypatch.setattr(desktop, "windows", SimpleNamespace(
+        foreground=lambda: WINDOW, on_a_monitor=lambda x, y: x < 5000, popups=lambda h: [MENU],
+        root_at=lambda x, y: 99 if me.covered else WINDOW.handle, title=lambda h: "Cover", rect=lambda h: FRAME,
+        class_name=lambda h: "Chrome_WidgetWin_1",
+    ))  # fmt: skip
+    me.fake = fake
+    return me
+
+
+def test_click_uses_the_mouse_only_where_it_has_to(pc):
+    assert pc.click(element("button")) == "invoke" and pc.calls == []
+    assert pc.click(element("edit")) == "focus" and pc.calls == []
+    assert pc.click(element("listitem", "Anna"), "right") == "send_input"
+    assert pc.click(element("listitem", "Anna")) == "send_input"
+    assert pc.click(element("button"), "left", 2) == "send_input"
+    middle = (50, 20)
+    assert pc.calls == [("click", *middle, "right", 1), ("click", *middle, "left", 1), ("click", *middle, "left", 2)]
+
+
+def test_click_never_goes_to_another_window(pc):
+    pc.covered = True
+    with pytest.raises(ActionFailed, match="Cover"):
+        pc.click(element("button"), "right")
+    with pytest.raises(ActionFailed):
+        pc.click_point((0.5, 0.5))
+    assert pc.click(element("listitem")) == "invoke"  # a covered row still has its patterns
+    with pytest.raises(ActionFailed, match="monitor"):
+        pc.click(element("button", at=(9000, 0, 9010, 10)), "right")
+    assert pc.calls == []
+
+
+def test_type_text(pc):
+    field, secret = element("edit", "Name"), element("edit", "PIN", password=True)
+    with pytest.raises(ActionFailed, match="keyboard focus"):
+        pc.type_text("x")
+    pc.fake.focused = lambda w, text: field
+    assert pc.type_text("hi") == "send_input" and pc.calls == [("type_unicode", "hi")]
+    pc.calls.clear()
+    pc.type_text("", field, replace=True)
+    assert [c[1] for c in pc.calls] == ["ctrl+home", "ctrl+shift+end", "delete", ""]
+    pc.fake.set_value = lambda *a: True
+    assert pc.type_text("new", field, replace=True) == "set_value"
+    pc.calls.clear()
+    for target in (secret, field, None):  # the field itself, or whatever got the focus instead
+        pc.fake.focused = lambda w, text: secret
+        with pytest.raises(Blocked):
+            pc.type_text("1234", target)
+    assert pc.calls == []
+
+
+def test_the_first_read_of_a_chromium_window_waits_for_its_content(pc):
+    title_bar, page = element("button", "Close", (700, 0, 750, 20)), element("document", "App", (0, 30, 800, 600))
+    content = element("button", "Mute", (10, 100, 90, 130))
+    answers = iter([[title_bar], [title_bar, page], [title_bar, page, content], ["final"], ["later"]])
+    pc.fake.elements = lambda *a: next(answers)
+    assert pc.elements() == ["final"]  # after three reads that waited for the content
+    assert pc.elements() == ["later"]

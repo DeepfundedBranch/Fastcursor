@@ -10,14 +10,15 @@ from __future__ import annotations
 import re
 import time
 
-from ..errors import Blocked, ClaudeUnavailable, Declined, FastcursorError, LimitReached, Stopped
+from ..errors import ActionFailed, Blocked, ClaudeUnavailable, Declined, FastcursorError, LimitReached, Stopped
 from ..interfaces import UI, Backend, Browser, Desktop, Surface
-from ..model import CHROME, Element, RunResult, Status, Step, StepResult
+from ..model import CHROME, Element, RunResult, Status, Step, StepResult, WindowInfo
 from . import prompt
 from .usage import Usage
 
 MAX_CALLS = 15
 MAX_FAILURES = 2  # per model
+MAX_WINDOW_CHANGES = 3  # in a row
 
 _THINK = re.compile(r"think\b[\s:,.-]*", re.IGNORECASE)
 
@@ -77,12 +78,14 @@ class _Conversation:
         if not self.goal:
             self.goal = goal
         self.tier, self.planned, self.calls, self.failures = "haiku", False, 0, 0
+        self.window: WindowInfo | None = None  # what Claude's lines are meant for
+        self.window_changes = 0  # replies in a row that another window cut short
 
     def run(self, done_steps: list[Step]) -> str:
         """Returns Claude's last message. Raises when the goal is not reached."""
-        text = f"Goal: {prompt.clean(self.goal, 2000)}"
+        text = f"Goal: {self.goal}"
         if done_steps:
-            text += "\nAlready done: " + "; ".join(prompt.clean(s.describe(), 100) for s in done_steps)
+            text += "\n" + prompt.data("Already done", *(s.describe() for s in done_steps))
         if self.plan_first:
             text = self._plan(text)
         want_image, last = False, None
@@ -95,15 +98,17 @@ class _Conversation:
             reply = self._ask(f"{text}\n{screen}", self.tier, image)
             try:
                 if (screen, reply) == last:
-                    raise prompt.BadReply("The screen did not change after these lines. Try another way.")
+                    raise prompt.BadReply("The screen did not change after these lines.")
                 last = (screen, reply)
                 decision = prompt.parse(reply, elements, picture if image else None)
             except prompt.BadReply as e:
-                text = self._failed(str(e))
+                text = self._failed(str(e), f"No line was run. Try another way.\n{prompt.data('Error', str(e))}")
                 continue
 
             text, failure = self._act(decision)
-            if failure:
+            if self.window_changes:
+                last = None  # the same answer can be right once the window is back
+            elif failure:
                 text = self._failed(failure, text)
             elif decision.end == "done":
                 if decision.message or any(r.ok for r in self.results):
@@ -116,9 +121,10 @@ class _Conversation:
                 text = text if decision.actions else ""
 
     def _look(self) -> tuple[Surface, list[Element], str, prompt.Picture]:
+        front = self.agent.desktop.foreground()  # before the elements, so that a change while reading is noticed
         surface = self.executor.active()
         elements = prompt.pick(surface.elements(), self.goal)
-        window = self.agent.desktop.foreground()
+        self.window = window = front or self.agent.desktop.foreground()
         app, title, area, url = (window.app, window.title, window.rect, "") if window else ("", "", None, "")
         if surface.name == CHROME:  # its elements count from the corner of the page, not of the window
             title, area, url = self.agent.browser.title(), None, self.agent.browser.url()
@@ -142,20 +148,37 @@ class _Conversation:
     def _act(self, decision: prompt.Decision) -> tuple[str, str]:
         """Run the actions up to the first failure. Returns the report for Claude and the failure."""
         actions = decision.actions
+        changes, self.window_changes = self.window_changes, 0
         for i, action in enumerate(actions):
-            self._show(step=action.step.describe(), step_number=self.status.step_number + 1)
+            step = action.step
+            self._show(step=step.describe(), step_number=self.status.step_number + 1)
             try:
-                self.results.append(self.executor.run_step(action.step, element=action.element, source="claude"))
+                if self._window_changed(step):
+                    raise ActionFailed("Another window came to the front.")
+                self.results.append(self.executor.run_step(step, element=action.element, source="claude"))
             except (Stopped, Declined, Blocked):
                 raise
             except FastcursorError as e:
-                self.results.append(StepResult(action.step, False, str(e)))
-                failure = prompt.clean(str(e), 200)
-                left = len(actions) - i - 1
-                return f"Line {i + 1} failed: {failure}\nLines that worked: {i}. Lines skipped: {left}.", failure
+                self.results.append(StepResult(step, False, str(e)))
+                text = f"Line {i + 1} failed. Lines that worked: {i}. Lines skipped: {len(actions) - i - 1}."
+                text += "\n" + prompt.data("Error", str(e))
+                if self._window_changed(step):
+                    self.window_changes = changes + 1
+                    if self.window_changes > MAX_WINDOW_CHANGES:
+                        raise _GaveUp("Other windows keep coming to the front.") from e
+                    text += "\nThis was not your mistake. If the new window is the wrong one, switch back first."
+                return text, str(e)
+            self.window = self.agent.desktop.foreground() or self.window  # the step can have opened another one
         if decision.cut:
             return f"The first {len(actions)} lines worked. The rest was not run. Go on with the new list.", ""
         return "All lines worked. The goal is not marked as done yet.", ""
+
+    def _window_changed(self, step: Step) -> bool:
+        """True when this step would act on a window that Claude has not read."""
+        if step.target or step.action not in ("type", "key", "scroll"):
+            return False
+        front = self.agent.desktop.foreground()
+        return front is not None and (self.window is None or front.handle != self.window.handle)
 
     def _failed(self, reason: str, text: str = "") -> str:
         """Count a failure and choose who goes on. Returns the start of the next message."""

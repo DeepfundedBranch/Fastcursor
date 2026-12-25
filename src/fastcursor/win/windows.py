@@ -1,0 +1,285 @@
+"""Top-level windows: list, identify, bring to the front. Nothing here waits long for another program."""
+
+from __future__ import annotations
+
+import ctypes
+import os
+import time
+from collections.abc import Callable
+from ctypes import POINTER, byref, c_int, c_uint32, c_void_p, c_wchar_p
+
+from ..model import Rect, WindowInfo
+from . import processes
+from .winapi import (
+    _FUNCTYPE,
+    BOOL,
+    DWORD,
+    HANDLE,
+    INPUT,
+    LONG,
+    LPARAM,
+    LRESULT,
+    POINT,
+    RECT,
+    UINT,
+    ULONG_PTR,
+    WPARAM,
+    FindWindowExW,
+    GetAncestor,
+    GetClassNameW,
+    GetForegroundWindow,
+    GetWindowRect,
+    GetWindowThreadProcessId,
+    IsWindowVisible,
+    MonitorFromPoint,
+    PostMessageW,
+    SendInput,
+    SetForegroundWindow,
+    WindowFromPoint,
+    _declare,
+    _library,
+    _user32,
+    process_of,
+)
+
+_dwmapi = _library("dwmapi")
+WNDENUMPROC = _FUNCTYPE(BOOL, HANDLE, LPARAM)
+EnumWindows = _declare(_user32, "EnumWindows", BOOL, WNDENUMPROC, LPARAM)
+GetWindow = _declare(_user32, "GetWindow", HANDLE, HANDLE, UINT)
+GetWindowLongW = _declare(_user32, "GetWindowLongW", LONG, HANDLE, c_int)
+GetLastActivePopup = _declare(_user32, "GetLastActivePopup", HANDLE, HANDLE)
+InternalGetWindowText = _declare(_user32, "InternalGetWindowText", c_int, HANDLE, c_wchar_p, c_int)
+IsIconic = _declare(_user32, "IsIconic", BOOL, HANDLE)
+IsWindowEnabled = _declare(_user32, "IsWindowEnabled", BOOL, HANDLE)
+ShowWindowAsync = _declare(_user32, "ShowWindowAsync", BOOL, HANDLE, c_int)
+GetDlgItem = _declare(_user32, "GetDlgItem", HANDLE, HANDLE, c_int)
+SendMessageTimeoutW = _declare(
+    _user32, "SendMessageTimeoutW", LRESULT, HANDLE, UINT, WPARAM, LPARAM, UINT, UINT, POINTER(ULONG_PTR)
+)
+OpenInputDesktop = _declare(_user32, "OpenInputDesktop", HANDLE, DWORD, BOOL, DWORD)
+CloseDesktop = _declare(_user32, "CloseDesktop", BOOL, HANDLE)
+DwmGetWindowAttribute = _declare(_dwmapi, "DwmGetWindowAttribute", LONG, HANDLE, DWORD, c_void_p, DWORD)
+
+GWL_STYLE, GWL_EXSTYLE = -16, -20
+WS_CAPTION = 0x00C00000
+WS_EX_TOOLWINDOW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE = 0x80, 0x40000, 0x08000000
+ES_MULTILINE = 0x4
+GW_OWNER = 4
+GA_ROOT, GA_ROOTOWNER = 2, 3
+DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_CLOAKED = 9, 14
+SW_RESTORE = 9
+WM_CLOSE, WM_SYSCOMMAND = 0x0010, 0x0112
+DM_GETDEFID, DC_HASDEFID = 0x0400, 0x534B
+SMTO_ABORTIFHUNG = 0x2
+_COMMANDS = {
+    "minimize": (WM_SYSCOMMAND, 0xF020),
+    "maximize": (WM_SYSCOMMAND, 0xF030),
+    "restore": (WM_SYSCOMMAND, 0xF120),
+    "close": (WM_CLOSE, 0),
+}
+# Menus and drop-down lists. Their windows do not always belong to the thread of the main window.
+_POPUP_CLASSES = {"#32768", "ComboLBox", "Xaml_WindowedPopupClass", "Microsoft.UI.Content.PopupWindowSiteBridge"}
+_TOOLTIPS = {"tooltips_class32"}
+_OWN_PID = os.getpid()
+_names: dict[int, str] = {}  # pid -> process name
+
+
+# Facts about one window
+
+
+def title(hwnd: int) -> str:
+    """Reads the text that Windows stores. Never sends a message, so a hung program cannot block it."""
+    buffer = ctypes.create_unicode_buffer(512)
+    InternalGetWindowText(hwnd, buffer, len(buffer))
+    return buffer.value
+
+
+def class_name(hwnd: int) -> str:
+    buffer = ctypes.create_unicode_buffer(256)
+    GetClassNameW(hwnd, buffer, len(buffer))
+    return buffer.value
+
+
+def rect(hwnd: int) -> Rect | None:
+    """The visible frame in physical pixels, without the invisible resize border."""
+    r = RECT()
+    if DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, byref(r), ctypes.sizeof(r)) != 0:
+        if not GetWindowRect(hwnd, byref(r)):
+            return None
+    return Rect(r.left, r.top, r.right, r.bottom)
+
+
+def is_multiline_edit(hwnd: int) -> bool:
+    return "edit" in class_name(hwnd).lower() and bool(GetWindowLongW(hwnd, GWL_STYLE) & ES_MULTILINE)
+
+
+def default_button(dialog: int) -> str:
+    """The button that Enter presses in a dialog of class #32770. "" when it has none that can be read this way."""
+    answer = ULONG_PTR()
+    if not SendMessageTimeoutW(dialog, DM_GETDEFID, 0, 0, SMTO_ABORTIFHUNG, 200, byref(answer)):
+        return ""
+    if answer.value >> 16 & 0xFFFF != DC_HASDEFID:
+        return ""
+    button = GetDlgItem(dialog, answer.value & 0xFFFF)
+    return title(button).replace("&", "") if button else ""
+
+
+def info(hwnd: int) -> WindowInfo:
+    pid = process_of(hwnd)
+    if class_name(hwnd) == "ApplicationFrameWindow":  # a frame process holds the windows of Store apps
+        core = FindWindowExW(hwnd, None, "Windows.UI.Core.CoreWindow", None)
+        pid = process_of(core) if core else pid
+    return WindowInfo(hwnd, title(hwnd), _process_name(pid), pid, rect(hwnd))
+
+
+def _process_name(pid: int) -> str:
+    global _names
+    if pid and pid not in _names:
+        _names = processes.process_names()
+    return _names.get(pid, "")
+
+
+# Which windows
+
+
+def foreground_handle() -> int:
+    return GetForegroundWindow() or 0
+
+
+def foreground() -> WindowInfo | None:
+    """The window in front. None when there is none, or when it is one of our own."""
+    return _not_ours(foreground_handle())
+
+
+def owner_at(x: int, y: int) -> WindowInfo | None:
+    """The program window at a screen pixel. For a menu this is the window that opened it. None for our own."""
+    root = root_at(x, y)
+    return _not_ours(GetAncestor(root, GA_ROOTOWNER) or root) if root else None
+
+
+def _not_ours(hwnd: int) -> WindowInfo | None:
+    return info(hwnd) if hwnd and process_of(hwnd) != _OWN_PID else None
+
+
+def app_windows() -> list[WindowInfo]:
+    """What Alt+Tab shows, most recent first. Not our own windows."""
+    return [info(hwnd) for hwnd in _top_level() if _in_alt_tab(hwnd)]
+
+
+def popups(front: int) -> list[int]:
+    """Open menus and drop-down lists of the window in front, topmost first.
+
+    They are windows of their own, above the main one, without a title bar. The taskbar is one too,
+    and belongs to the same process as every Explorer window, so the process alone proves nothing.
+    """
+    thread, pid = _thread_and_pid(front)
+    found = []
+    for hwnd in _top_level():
+        if hwnd == front:
+            break
+        if not _on_screen(hwnd) or GetWindowLongW(hwnd, GWL_STYLE) & WS_CAPTION == WS_CAPTION:
+            continue
+        name, (its_thread, its_pid) = class_name(hwnd), _thread_and_pid(hwnd)
+        related = (
+            its_thread == thread
+            or GetAncestor(hwnd, GA_ROOTOWNER) == front
+            or (its_pid == pid and name in _POPUP_CLASSES)
+        )
+        bounds = rect(hwnd)
+        if related and name not in _TOOLTIPS and bounds and bounds.width > 1 and bounds.height > 1:
+            found.append(hwnd)
+    return found
+
+
+def root_at(x: int, y: int) -> int:
+    """The top-level window under a screen pixel, 0 when there is none."""
+    hwnd = WindowFromPoint(POINT(x, y))
+    return (GetAncestor(hwnd, GA_ROOT) or 0) if hwnd else 0
+
+
+def on_a_monitor(x: int, y: int) -> bool:
+    return bool(MonitorFromPoint(POINT(x, y), 0))
+
+
+def secure_desktop() -> bool:
+    """True while Windows shows the lock screen or a UAC question. Only Windows itself may open that desktop."""
+    desktop = OpenInputDesktop(0, False, 0x0001)
+    if desktop:
+        CloseDesktop(desktop)
+    return not desktop
+
+
+def _top_level() -> list[int]:
+    found: list[int] = []
+
+    @WNDENUMPROC
+    def add(hwnd, _):
+        found.append(hwnd)
+        return True
+
+    EnumWindows(add, 0)
+    return found
+
+
+def _on_screen(hwnd: int) -> bool:
+    if not IsWindowVisible(hwnd):
+        return False
+    cloaked = c_uint32()  # hidden from the user all the same: other virtual desktops, suspended Store apps
+    DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, byref(cloaked), 4)
+    return not cloaked.value
+
+
+def _in_alt_tab(hwnd: int) -> bool:
+    if not _on_screen(hwnd) or not title(hwnd) or process_of(hwnd) == _OWN_PID:
+        return False
+    style = GetWindowLongW(hwnd, GWL_EXSTYLE)
+    if style & WS_EX_APPWINDOW:
+        return True
+    owner = GetWindow(hwnd, GW_OWNER)
+    return not style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) and not (owner and IsWindowVisible(owner))
+
+
+def _thread_and_pid(hwnd: int) -> tuple[int, int]:
+    pid = DWORD()
+    return GetWindowThreadProcessId(hwnd, byref(pid)), pid.value
+
+
+# Actions
+
+
+def claim_input() -> None:
+    """Windows only lets the program that made the last input event choose the window in front.
+
+    An empty mouse event makes that us. It moves and clicks nothing. PowerToys does the same.
+    """
+    SendInput(1, byref(INPUT()), ctypes.sizeof(INPUT))
+
+
+def activate(hwnd: int, limit_s: float = 0.5) -> bool:
+    """Bring a window to the front. True when it is there."""
+    if IsIconic(hwnd):
+        ShowWindowAsync(hwnd, SW_RESTORE)
+    if not IsWindowEnabled(hwnd):  # it has an open dialog, which must get the keyboard instead
+        hwnd = GetLastActivePopup(hwnd) or hwnd
+    end = time.monotonic() + limit_s
+    while time.monotonic() < end:
+        claim_input()
+        SetForegroundWindow(hwnd)
+        if _until(lambda: GetForegroundWindow() == hwnd and not IsIconic(hwnd), 0.1):
+            return True
+    return False
+
+
+def command(hwnd: int, name: str) -> bool:
+    """The same messages that the buttons in the title bar send. Posted, so nothing waits for the program."""
+    message, wparam = _COMMANDS[name]
+    return bool(PostMessageW(hwnd, message, wparam, 0))
+
+
+def _until(condition: Callable[[], bool], limit_s: float) -> bool:
+    end = time.monotonic() + limit_s
+    while not condition():
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.002)
+    return True

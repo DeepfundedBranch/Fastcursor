@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Forms</title></head>
+<body>
+<form id="order" onsubmit="return false">
+  <input aria-label="Amount"><select aria-label="Size"><option>S</option></select><textarea aria-label="Remark"></textarea>
+  <button type="button">Help</button><button>Place order</button><button>Save draft</button>
+</form>
+<input aria-label="Coupon" form="order">
+<form onsubmit="return false"><input aria-label="Card"></form><input type="submit" value="Never">
+<form onsubmit="return false"><input type="image" alt="Go" width="20" height="20"><input aria-label="Query"></form>
+<form onsubmit="return false" aria-label="Site search"><input aria-label="Words"></form>
+<form onsubmit="return false" aria-label="Two fields"><input aria-label="First"><input aria-label="Second"></form>
+<input aria-label="Loose">
+<div role="dialog"><h2>Permanently   delete</h2><p>214 photos?</p><button>OK</button></div>
+<delete-box><p>Slotted warning</p><button>Yes</button></delete-box>
+<div aria-modal="true">Around the frame <iframe id="other" width="300" height="80"></iframe></div>
+<script>
+  customElements.define('delete-box', class extends HTMLElement {
+    connectedCallback() {
+      this.attachShadow({mode: 'open'}).innerHTML = '<style>p{color:red}</style><div role="alertdialog">Shadow title <slot></slot></div>';
+    }
+  });
+  other.src = `http://localhost:${location.port}/inner.html?other`;
+</script>
+</body></html>
