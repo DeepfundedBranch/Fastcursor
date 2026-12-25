@@ -18,6 +18,11 @@ from ..errors import ActionFailed, Stopped
 
 CALL_LIMIT_S = 5.0
 IDLE_S = 60.0
+# Most events of a page that loads. Nobody needs them, and to parse them would delay the others.
+_NOISE = tuple(
+    f'{{"method":"Network.{name}'
+    for name in ("dataReceived", "responseReceived", "resourceChangedPriority", "requestWillBeSentExtraInfo", "policy")
+)
 
 
 class ProtocolError(ActionFailed):
@@ -41,18 +46,21 @@ class Connection:
             proxy=None,
             compression=None,
             max_size=None,
+            max_queue=None,  # a limit makes the two reading threads wait for each other when many events come
             ping_interval=None,
             open_timeout=CALL_LIMIT_S,
         ).__enter__()  # without it, websockets 17 warns; the reader thread ends the connection
         self.alive = True
         self.changed = threading.Condition()
         self._on_event, self._on_idle = on_event, on_idle
+        self._used = time.monotonic()  # time of the last call
         self._ids = itertools.count(1)
         self._pending: dict[int, Future] = {}
         threading.Thread(target=self._read, name="chrome-reader", daemon=True).start()
 
     def send(self, method: str, params: dict[str, Any] | None = None, session: str = "") -> Future:
         """Send now, wait later or never. Chrome keeps the order of the calls of one session."""
+        self._used = time.monotonic()
         number, future = next(self._ids), Future()
         message = {"id": number, "method": method, "params": params or {}}
         if session:
@@ -91,11 +99,15 @@ class Connection:
     def _read(self) -> None:
         try:
             while True:
-                try:
-                    message = json.loads(self._ws.recv(IDLE_S))
-                except TimeoutError:
+                if time.monotonic() - self._used > IDLE_S:
                     self._on_idle()
+                try:
+                    text = self._ws.recv(IDLE_S)
+                except TimeoutError:
                     continue
+                if text.startswith(_NOISE):
+                    continue
+                message = json.loads(text)
                 with self.changed:
                     if "method" in message:
                         self._on_event(message.get("sessionId", ""), message["method"], message["params"])

@@ -29,6 +29,7 @@ _WORLD = "fastcursor"
 _PAGE_JS = Path(__file__).with_name("page.js").read_text(encoding="utf-8")
 _TABS = [{"type": "page"}]
 _FRAMES = [{"type": "iframe"}]
+_DATA = ("XHR", "Fetch", "Document")  # what a page waits for; not images, media, beacons or open streams
 _BUTTONS = {"left": 1, "right": 2, "middle": 4}
 
 type Stop = Callable[[], bool] | None
@@ -57,12 +58,20 @@ class Tab:
     new: bool = False  # not known yet whether it is in front
     opening_until: float = 0  # the page asked for a window or a document, and Chrome has not reacted yet
     dialog: dict | None = None
-    navigating: bool = False  # a navigation started and has not arrived
+    navigating: float = 0  # when the navigation started that has not arrived yet
     ready: bool = True  # DOMContentLoaded
     loaders: set[str] = field(default_factory=set)  # documents that arrived since navigate() began
     focus: bool = False  # the page is told that it has the focus
+    watched: bool = False  # Chrome reports the requests of the page
+    requests: dict[str, Request] = field(default_factory=dict)  # that still run
     crashed: bool = False
     closed: bool = False
+
+
+class Request(NamedTuple):
+    frame: str
+    loader: str
+    started: float  # time.monotonic()
 
 
 @dataclass(eq=False, slots=True)
@@ -98,6 +107,8 @@ class Chrome:
         self._tabs: dict[str, Tab] = {}  # by session, in the order of the tab strip
         self._active: Tab | None = None
         self._started = False  # the tabs that were open at the start are known
+        self._marked = float("inf")  # time of the last mark()
+        self._watching = False  # loading() is in use
 
     # ---- connection
 
@@ -180,19 +191,31 @@ class Chrome:
                     tab.opening_until = time.monotonic() + OPEN_LIMIT_S
             case "Page.frameStartedNavigating" if main and params["frameId"] == tab.world.frame:
                 tab.opening_until = 0
-                tab.navigating = params["navigationType"] not in ("sameDocument", "historySameDocument")
+                same = params["navigationType"] in ("sameDocument", "historySameDocument")
+                tab.navigating = 0 if same else time.monotonic()
             case "Page.frameStoppedLoading" if main and params["frameId"] == tab.world.frame:
-                tab.navigating = False
+                tab.navigating = 0
             case "Page.frameNavigated":
                 frame = params["frame"]
-                if main and not frame.get("parentId"):
-                    tab.navigating = tab.crashed = False
+                top = not frame.get("parentId")
+                self._forget(tab, lambda r: (top or r.frame == frame["id"]) and r.loader != frame["loaderId"])
+                if main and top:
+                    tab.navigating, tab.crashed = 0, False
                     tab.ready = params.get("type") == "BackForwardCacheRestore"
                     tab.loaders.add(frame["loaderId"])
                     tab.url = frame["url"] + frame.get("urlFragment", "")
                     self._new_world(tab, frame["id"])
                 else:
                     tab.frames = {key: w for key, w in tab.frames.items() if w.frame != frame["id"]}
+            case "Page.frameDetached":
+                self._forget(tab, lambda r: r.frame == params["frameId"])
+            case "Network.requestWillBeSent" if params.get("type") in _DATA:
+                # A redirect repeats the event. It must not make an old request new.
+                if "redirectResponse" not in params:
+                    request = Request(params.get("frameId", ""), params["loaderId"], time.monotonic())
+                    tab.requests[params["requestId"]] = request
+            case "Network.loadingFinished" | "Network.loadingFailed":
+                tab.requests.pop(params["requestId"], None)
             case "Page.navigatedWithinDocument" if main and params["frameId"] == tab.world.frame:
                 tab.url = params["url"]
             case "Page.domContentEventFired" if main:
@@ -208,7 +231,7 @@ class Chrome:
             case "Page.javascriptDialogClosed":
                 tab.dialog = None
             case "Inspector.targetCrashed" if main:
-                tab.crashed, tab.navigating, tab.new = True, False, False
+                tab.crashed, tab.navigating, tab.new = True, 0, False
 
     def _attached(self, parent: str, session: str, info: dict) -> None:
         if info["type"] == "iframe":
@@ -223,6 +246,7 @@ class Chrome:
             tab.opening_until = 0
         tab = Tab(info["targetId"], session, info["url"], info.get("openerId", ""), new=self._started)
         self._tabs[session] = tab
+        self._watch_requests(tab, tab.new)
         self._prepare(session)
         self._cdp.send("Inspector.enable", session=session)
         self._new_world(tab, tab.id)
@@ -284,10 +308,25 @@ class Chrome:
         if tab.focus != on:
             tab.focus = on
             self._cdp.send("Emulation.setFocusEmulationEnabled", {"enabled": on}, tab.session)
+        self._watch_requests(tab, on)
+
+    def _watch_requests(self, tab: Tab, on: bool) -> None:
+        on = on and self._watching
+        if tab.watched != on:
+            tab.watched, tab.requests = on, {}
+            options = {"maxTotalBufferSize": 0, "maxResourceBufferSize": 0} if on else {}
+            self._cdp.send("Network.enable" if on else "Network.disable", options, tab.session)
+
+    @staticmethod
+    def _forget(tab: Tab, gone: Callable[[Request], bool]) -> None:
+        """Requests of a document that went away can end without an event."""
+        tab.requests = {number: r for number, r in tab.requests.items() if not gone(r)}
 
     def _on_idle(self) -> None:
-        if self._active:  # let the page see again when the user is elsewhere, for example for notifications
-            self._set_focus(self._active, False)
+        """Let the pages see again when the user is elsewhere, for example for notifications, and stop watching."""
+        self._watching = False
+        for tab in list(self._tabs.values()):
+            self._set_focus(tab, False)
 
     # ---- the active page
 
@@ -377,7 +416,7 @@ class Chrome:
             raise ActionFailed(f"Chrome lost the page: {e}") from e
         frame = tree["frameTree"]["frame"]
         tab.url = frame["url"] + frame.get("urlFragment", "")
-        tab.navigating, tab.ready = False, True
+        tab.navigating, tab.ready = 0, True
         self._install(tab.session)
         self._new_world(tab, frame["id"])
 
@@ -752,7 +791,27 @@ class Chrome:
 
     # ---- waiting for the page
 
+    def loading(self) -> bool:
+        """True while the active page waits for data or a document that it asked for since mark(). Never blocks.
+        False for work that starts later, for example a search that waits until the user stops typing.
+
+        To watch requests delays a page that loads hundreds of files by 50 to 100 ms. So it starts with the first
+        call, which does not know older requests, and ends after an idle minute. Call this before mark() too."""
+        tab = self._active
+        if not self.running() or not tab:
+            return False
+        if not self._watching:
+            self._watching = True
+            self._watch_requests(tab, True)
+        if tab.dialog or tab.crashed:
+            return False
+        # A new tab is not active before its first document arrives, and that request has no event of its own.
+        started = [t.navigating for t in list(self._tabs.values()) if t is tab or t.new]
+        started += [request.started for request in list(tab.requests.values())]
+        return max(started, default=0) > self._marked
+
     def mark(self) -> None:
+        self._marked = time.monotonic()
         tab = self._active
         if not self.running() or not tab or tab.dialog or not tab.world.context.done():
             return  # a document that is not there yet counts from its start
@@ -795,4 +854,4 @@ class Chrome:
         if tab.dialog or tab.crashed or tab.closed:
             return False
         opening = time.monotonic() < tab.opening_until or any(t.new for t in list(self._tabs.values()))
-        return opening or tab.navigating or not tab.ready
+        return opening or tab.navigating > 0 or not tab.ready

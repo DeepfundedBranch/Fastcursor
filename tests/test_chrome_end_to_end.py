@@ -152,9 +152,7 @@ class World:
         self.store.load()
         self.executor = Executor(self.desktop, chrome, self.ui, self.control, settings, self.log)
         agent = ClaudeAgent(self.backend, self.executor, self.ui, self.usage, self.desktop, chrome)
-        self.router = Router(
-            self.desktop, chrome, self.store, self.stats, self.executor, agent, self.ui, self.control
-        )
+        self.router = Router(self.desktop, chrome, self.store, self.stats, self.executor, agent, self.ui, self.control)
 
     def claude_says(self, *replies: str | Exception) -> None:
         self.backend.replies = iter(replies)
@@ -166,6 +164,14 @@ class World:
 
     def questions(self, kind: str) -> list[tuple]:
         return [q[1:] for q in self.ui.asked if q[0] == kind]
+
+    def saved_route(self) -> Route:
+        """The save form has its own thread, so the route comes a moment after the command."""
+        end = time.monotonic() + 5
+        while not self.store.routes and time.monotonic() < end:
+            time.sleep(0.005)
+        [route] = self.store.routes
+        return route
 
     def logged(self) -> str:
         self.log.close()
@@ -220,7 +226,6 @@ SEARCH_ROUTE = Route(
 
 
 def test_claude_finds_the_way_once_and_the_saved_route_replays_it(world, site):
-    site.delay = 0  # Claude reads the page as soon as it is quiet, only a route knows what it waits for
     world.ui.form = RouteForm("Search on minitube", "search {query} on minitube", {"query": "bach"})
     world.claude_says("replace {Search videos} bach\nkey enter", "click {bach - full concert}\ndone Playing Bach.")
 
@@ -232,9 +237,9 @@ def test_claude_finds_the_way_once_and_the_saved_route_replays_it(world, site):
     assert [c["tier"] for c in world.backend.calls] == ["haiku", "haiku"]
     assert [c["new"] for c in world.backend.calls] == [True, False]
     # The save form gets the command with the typed text as a parameter.
+    route = world.saved_route()
     [(_, template, steps, typed)] = world.questions("edit_route")
     assert template == "search {query} on minitube" and ("query", "bach") in typed and len(steps) == 3
-    [route] = world.store.routes
     assert route.template == "search {query} on minitube"
     assert [s.params() for s in route.steps] == [["query"], [], ["query"]]
     assert "bach" not in Path(route.path).read_text(encoding="utf-8")
@@ -275,7 +280,9 @@ def test_claude_hears_about_a_failed_line_and_tries_again(world, site):
 # (c) and (d): commands that do not fit exactly
 
 
-@pytest.mark.parametrize("command", ["serach mozart on minitube", "search mozart on minitub", "search mozart minitube"])
+@pytest.mark.parametrize(
+    "command", ["serach mozart on minitube", "search mozart on minitbue", "search mozart minitube"]
+)
 def test_a_typo_still_finds_the_route(world, site, command):
     world.store.save(SEARCH_ROUTE)
     result = world.run(command)

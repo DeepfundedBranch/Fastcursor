@@ -38,12 +38,25 @@ class Pages(http.server.SimpleHTTPRequestHandler):
         if self.path == "/slow":
             self.release.wait(10)
             self.path = "/second.html"
+        elif self.path.startswith("/late"):
+            time.sleep(0.25)
+            self.path = "/second.html"
         elif self.path == "/file":
             self.send_response(200)
             self.send_header("Content-Disposition", "attachment; filename=x.bin")
             self.end_headers()
             return
         super().do_GET()
+
+    def do_POST(self):
+        """For beacons."""
+        self.release.wait(10)
+        self.send_response(204)
+        self.end_headers()
+
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store")  # so that every late answer is late
+        super().end_headers()
 
     def log_message(self, *args): ...
 
@@ -463,6 +476,81 @@ def test_settle_limit_and_stop(page):
     assert time.perf_counter() - start < 1
 
 
+def test_loading(page):
+    """True from the request until its answer, and only for data."""
+    assert not page.loading()  # starts to watch
+    for request in (
+        "fetch('/late').then(r => r.text())",
+        "const x = new XMLHttpRequest(); x.open('GET', '/late'); x.send()",
+        "document.querySelector('iframe').contentWindow.fetch('/late').then(r => r.text())",
+    ):
+        js(page, "document.querySelector('iframe') || document.body.append(document.createElement('iframe')); 0")
+        page.mark()
+        js(page, f"{{ {request}; 0 }}")
+        assert page.settle()
+        assert page.loading(), request
+        start = time.monotonic()
+        while page.loading():
+            assert time.monotonic() - start < 2, request
+            time.sleep(0.005)
+        assert time.monotonic() - start > 0.05
+
+
+def test_loading_ignores_what_nobody_waits_for(page):
+    assert not page.loading()
+    Pages.release.clear()
+    page.mark()
+    js(page, "fetch('/slow').catch(() => 0); 0")
+    page.settle()
+    assert page.loading()
+    page.mark()  # the request runs since before this action
+    js(page, "navigator.sendBeacon('/beacon', 'x'); new Image().src = '/slow?image'; 0")
+    page.settle()
+    assert not page.loading()
+    js(page, "const f = document.body.appendChild(document.createElement('iframe')); f.src = '/slow?frame'; 0")
+    page._cdp.wait(page.loading, 1)
+    assert page.loading()
+    js(page, "document.querySelector('iframe').remove()")
+    page._cdp.wait(lambda: not page.loading(), 1)
+    assert not page.loading()
+    js(page, "fetch('/slow').catch(() => 0); setTimeout(() => alert('x'), 20); 0")
+    page._cdp.wait(lambda: page._tab().dialog, 1)
+    assert not page.loading()
+    page.press("esc")
+    assert page.loading()
+    Pages.release.set()
+
+
+def test_loading_a_document(page, site):
+    assert not page.loading()
+    page.mark()
+    js(page, "location.href = '/late'")
+    assert page._cdp.wait(page.loading, 1)
+    assert page.settle()
+    assert page.url() == f"{site}/late"
+    page._cdp.wait(lambda: not page.loading(), 1)
+    assert not page.loading()
+    page.navigate(f"{site}/frames.html")
+    wait_for(page, "Inside other")
+    page._cdp.wait(lambda: not page.loading(), 1)
+    assert not page.loading()
+    js(page, "document.querySelectorAll('iframe')[1].src += '&again'; 0")  # another site, in its own process
+    time.sleep(0.3)
+    assert not page.loading()
+
+
+def test_loading_in_a_new_tab(page):
+    assert not page.loading()
+    page.mark()
+    js(page, "document.querySelector('a[target]').href = '/late'")
+    page.click(find(page, "New tab"))
+    assert page._cdp.wait(page.loading, 1)
+    assert page.settle()
+    assert page.title() == "Second page"
+    page._cdp.wait(lambda: not page.loading(), 1)
+    assert not page.loading()
+
+
 # ---- dialogs
 
 
@@ -659,12 +747,16 @@ def test_idle_connection_is_silent(page):
 
 
 def test_idle_page_gets_its_real_focus_back(page, monkeypatch):
+    page._on_idle()
+    page.focused()  # waits for the document, without which mark() does nothing
     page.mark()
-    assert page._tab().focus
-    monkeypatch.setattr("fastcursor.chrome.cdp.IDLE_S", 0.05)
-    page.focused()  # the new limit counts from the next message
-    page._cdp.wait(lambda: not page._active.focus, 2)
-    assert not page._active.focus
+    assert page._tab().focus and not page._tab().watched  # routes do not pay for loading()
+    page.loading()
+    assert page._tab().watched
+    js(page, "setInterval(() => fetch('/second.html'), 20); 0")  # messages from the page do not count as use
+    monkeypatch.setattr("fastcursor.chrome.cdp.IDLE_S", 0.1)
+    page._cdp.wait(lambda: not page._active.watched, 2)
+    assert not page._active.focus and not page._active.watched
 
 
 def test_page_that_was_prerendered_before_the_connection(tmp_path, site):
