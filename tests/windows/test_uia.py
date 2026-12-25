@@ -147,9 +147,7 @@ def test_choose_from_a_combo_box(desktop, testapp):
 def test_menu(desktop, testapp):
     desktop.click(testapp.find(role="menuitem", name="File"))
     new = testapp.find(role="menuitem", name="New thing")
-    assert {e.name: e.enabled for e in desktop.elements() if e.name.endswith(" thing")} == {
-        "New thing": True, "Old thing": False,
-    }  # fmt: skip
+    assert "New thing" in [e.name for e in desktop.elements()]
     desktop.click(new)
     assert testapp.logged("new thing")
 

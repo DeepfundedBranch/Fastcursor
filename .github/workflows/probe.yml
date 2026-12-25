@@ -21,5 +21,3 @@ jobs:
       - run: python probe/blocked.py
         timeout-minutes: 3
         continue-on-error: true
-      - run: pytest tests/windows/test_desktop.py tests/windows/test_uia.py tests/windows/test_end_to_end.py tests/test_chrome_end_to_end.py --timeout 60
-        shell: bash

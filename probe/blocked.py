@@ -81,44 +81,79 @@ def dialog_in_front(limit=4):
     return None
 
 
+def act(element, how):
+    pointer = element.handle.BuildUpdatedCache(uia._click_cache)
+    if how == "mouse":
+        action = lambda: sent.click(*element.rect.center)
+    else:
+        name, method = {"expand": ("ExpandCollapse", "Expand"), "invoke": ("Invoke", "Invoke"),
+                        "default": ("LegacyIAccessible", "DoDefaultAction")}[how]
+        pattern = uia._pattern(pointer.GetCachedPattern, name)
+        if not pattern:
+            return "no pattern"
+        action = getattr(pattern, method)
+    done = []
+
+    def run():
+        CoInitializeEx(0)
+        start = time.perf_counter()
+        try:
+            action()
+            done.append(f"returned {(time.perf_counter() - start) * 1000:.0f}")
+        except Exception as e:
+            done.append(f"{type(e).__name__} {e} {(time.perf_counter() - start) * 1000:.0f}")
+
+    threading.Thread(target=run, daemon=True).start()
+    return done
+
+
+def until(fn, limit=2.5):
+    start = time.perf_counter()
+    while time.perf_counter() - start < limit:
+        if fn():
+            return f"{(time.perf_counter() - start) * 1000:.0f} ms"
+        time.sleep(0.002)
+    return "NEVER"
+
+
 def notepad_menus():
+    from fastcursor.model import Target
     program = subprocess.Popen(["notepad.exe"])
     programs.append(program)
     window = None
     while not window:
         window = next((w for w in desktop.windows() if w.pid == program.pid), None)
-    desktop.activate(window)
+    print("  activate", desktop.activate(window),)
     time.sleep(0.5)
-    from fastcursor.model import Target
-    def limited(fn):
-        end, tries, worst = time.monotonic() + 4, 0, 0.0
-        while time.monotonic() < end:
-            start, tries = time.perf_counter(), tries + 1
-            try:
-                if found := fn():
-                    return found, f"{tries} tries, longest {max(worst, (time.perf_counter() - start) * 1000):.0f}"
-            except Exception as e:
-                print("     ", type(e).__name__, e, f"{(time.perf_counter() - start) * 1000:.0f} ms", flush=True)
-            worst = max(worst, (time.perf_counter() - start) * 1000)
-        return None, f"NOT in 4 s, {tries} tries, longest {worst:.0f}"
-
-    for limit in (500, 2000, 500):
-        api.ConnectionTimeout = limit
-        for i in range(6):
-            times = []
-            for name in ("Edit", "Select All"):
+    item = lambda name: desktop.find(Target(role="menuitem", name=name))
+    for context in ("fresh", "after typing", "after typing again"):
+        if context != "fresh":
+            desktop.type_text("abc")
+            time.sleep(0.2)
+        for how in ("invoke", "expand", "default", "mouse"):
+            edit = item("Edit")
+            if not edit:
+                print("  no Edit menu", desktop.foreground())
+                break
+            done = act(edit, how)
+            opened = until(lambda: windows.popups(window.handle))
+            text = f"  {context:<20} Edit by {how:<8} open after {opened} {done}"
+            if opened != "NEVER":
                 start = time.perf_counter()
-                found, how = limited(lambda: desktop.find(Target(role="menuitem", name=name)))
-                if found:
-                    how += " " + desktop.click(found)
-                times.append(f"{name}: {(time.perf_counter() - start) * 1000:.0f} ms, {how}")
-            start = time.perf_counter()
-            _, how = limited(lambda: not windows.popups(window.handle) or desktop.find(Target(role="menuitem", name="Select All")) is None)
-            times.append(f"gone: {(time.perf_counter() - start) * 1000:.0f} ms, {how}")
-            print("  notepad menu, limit", limit, times, flush=True)
-            if windows.popups(window.handle):
-                desktop.press("esc")
-                desktop.press("esc")
+                entry = item("Select All")
+                text += f" | find {(time.perf_counter() - start) * 1000:.0f} ms"
+                if entry:
+                    done2 = act(entry, how if how != "expand" else "invoke")
+                    text += f" | gone after {until(lambda: not windows.popups(window.handle))} {done2}"
+                    start = time.perf_counter()
+                    desktop.elements()
+                    text += f" | read {(time.perf_counter() - start) * 1000:.0f} ms"
+            print(text, flush=True)
+            time.sleep(0.3)
+            for _ in range(3):
+                if windows.popups(window.handle):
+                    desktop.press("esc")
+                    time.sleep(0.1)
 
 
 def fresh_client():
@@ -142,7 +177,7 @@ def case(main, name, how):
     window = wait(main.title, 1)
     desktop.activate(window)
     time.sleep(0.3)
-    element = next((e for e in desktop.elements() if e.name == name), None)
+    element = next((e for e in desktop.elements() if e.name == name and e.role in ('button', 'menuitem')), None)
     if not element:
         print("  no element", name, [e.name for e in desktop.elements()])
         return
@@ -206,8 +241,6 @@ clock = threading.Timer(140, stop)
 clock.daemon = True
 clock.start()
 try:
-    notepad_menus()
-    programs[-1].kill()
     for title, command in {
         "main winforms": ["powershell.exe", "-NoProfile", "-STA", "-Command", FORMS],
         "main wpf": ["powershell.exe", "-NoProfile", "-STA", "-Command", WPF],
@@ -224,6 +257,7 @@ try:
                     except Exception as e:
                         print("    ERROR", type(e).__name__, e, flush=True)
         programs[-1].kill()
+    notepad_menus()
 finally:
     for p in programs:
         p.kill()
