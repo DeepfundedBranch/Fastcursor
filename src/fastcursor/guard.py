@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 
 from .control import RunControl
 from .interfaces import Desktop
@@ -20,12 +20,20 @@ STILL_PX = 2
 class GameGuard:
     """Calls on_found(name) once when a protected program runs, then ends.
 
+    Until then it calls on_fullscreen() once for each time that a full-screen game comes to the front.
+
     This polls the process list. Windows reports new processes only to administrators (ETW) or through WMI,
     which polls too, and waiting on a process needs a handle to it, which anti-cheat software watches for.
     """
 
-    def __init__(self, desktop: Desktop, games: frozenset[str], on_found: Callable[[str], None]):
-        self._desktop, self._games, self._on_found = desktop, games, on_found
+    def __init__(
+        self,
+        desktop: Desktop,
+        games: frozenset[str],
+        on_found: Callable[[str], None],
+        on_fullscreen: Callable[[], None] | None = None,
+    ):
+        self._desktop, self._games, self._on_found, self._on_fullscreen = desktop, games, on_found, on_fullscreen
         self._done = threading.Event()
         self._thread = threading.Thread(target=self._watch, name="guard", daemon=True)
 
@@ -43,14 +51,20 @@ class GameGuard:
             self._thread.join(GAME_CHECK_S)
 
     def _watch(self) -> None:
+        told = False  # on_fullscreen knows about the game in front
         while not self._done.is_set():
-            try:
+            name = None
+            with suppress(Exception):  # one failure must not end the guard, the next check is a second away
                 name = self.check()
-            except Exception:  # one failed read must not end the guard, the next one is a second away
-                name = None
             if name:
                 self._on_found(name)
                 return
+            if self._on_fullscreen:
+                with suppress(Exception):
+                    fullscreen = self._desktop.fullscreen_game()
+                    if fullscreen and not told:
+                        self._on_fullscreen()
+                    told = fullscreen
             self._done.wait(GAME_CHECK_S)
 
 

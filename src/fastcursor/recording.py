@@ -10,10 +10,14 @@ from urllib.parse import parse_qsl, quote, quote_plus, urlsplit
 from . import keys, locate
 from .errors import RouteError
 from .interfaces import RouteForm
-from .model import WINDOWS, RecordedEvent, Route, Step, Target, WindowInfo, params_in
+from .model import CHROME, DIRECTIONS, WINDOWS, RecordedEvent, Route, Step, Target, WindowInfo, params_in
+from .safety import MEDIA_KEYS
 from .vault import MAX_AMOUNT, dump, parse
 
 _SWITCH_KEYS = [Step("key", text=k) for k in ("alt+tab", "alt+shift+tab", "alt+esc")]
+_CLOSE_KEYS = ("alt+f4", "ctrl+w", "ctrl+q")
+_SYSTEM_KEYS = MEDIA_KEYS | {"printscreen", "ctrl+esc", "ctrl+shift+esc", *(s.text for s in _SWITCH_KEYS)}
+_WIN_KEYS_FOR_THE_WINDOW = (*DIRECTIONS, "v", "h", ".", ";")  # snap, paste, dictate, emoji
 
 
 @dataclass(slots=True)
@@ -50,19 +54,33 @@ def _is_address_bar(step: Step) -> bool:
     return step.action == "key" and step.text in ("ctrl+l", "alt+d")
 
 
+def _goes_to_window(shortcut: str) -> bool:
+    """False for keys that do the same whichever window is in front, such as Win or the volume keys."""
+    if "win" in shortcut.split("+"):
+        return keys.parse(shortcut)[1] in _WIN_KEYS_FOR_THE_WINDOW
+    return shortcut not in _SYSTEM_KEYS
+
+
 def draft(events: list[RecordedEvent]) -> Draft:
     steps: list[Step] = []
     typed: list[str] = []
-    current = 0  # handle of the active window
+    front = 0  # handle of the window that is in front here when the route runs, 0 when nothing says which one
     kind = ""
     for e in events:
-        previous, kind = kind, e.kind
-        moved = e.window is not None and e.window.handle != current
-        if e.window:
-            current = e.window.handle
         if e.element and e.element.password:
             continue
-        target = _target(e)
+        previous, kind = kind, e.kind
+        handle = e.window.handle if e.window else front
+        moved = handle != front
+        target, surface = _target(e), ""
+        shortcut = keys.normal(e.keys) if e.kind == "key" else ""
+        if e.kind == "scroll" and target and not (target.name or target.automation_id):
+            target = None
+        if moved and (_goes_to_window(shortcut) if shortcut else e.kind == "scroll" and not target):
+            if e.element and e.element.surface == CHROME:
+                surface = CHROME  # brings our Chrome to the front, a name could also mean another Chrome
+            else:
+                steps.append(Step("switch_window", text=_window_name(e.window)))
         last = steps[-1] if steps else Step("key")
         match e.kind:
             case "click" if last == Step("click", target, amount=e.amount - 1, button=e.button):
@@ -80,27 +98,34 @@ def draft(events: list[RecordedEvent]) -> Draft:
                 steps.append(Step("type", target, text, replace=not added))
                 typed.append(text)
             case "key":
-                steps.append(Step("key", text=keys.normal(e.keys)))
+                steps.append(Step("key", text=shortcut, surface=surface))
+                if not _goes_to_window(shortcut):
+                    handle = 0 if steps[-1] in _SWITCH_KEYS else front
             case "scroll":
                 amount = e.amount
-                if (last.action, last.text) == ("scroll", e.direction):
-                    amount += steps.pop().amount
+                if not moved and (last.action, last.text, last.target) == ("scroll", e.direction, target):
+                    amount, surface = amount + last.amount, last.surface
+                    steps.pop()
                 while amount > 0:
-                    steps.append(Step("scroll", text=e.direction, amount=min(amount, MAX_AMOUNT)))
+                    steps.append(Step("scroll", target, e.direction, min(amount, MAX_AMOUNT), surface=surface))
                     amount -= MAX_AMOUNT
+            case "window" if moved and previous in ("click", "key") and last not in _SWITCH_KEYS:
+                # That click or key opened the window. After closing one, Windows picks the next: any can come.
+                handle = 0 if previous == "key" and last.text in _CLOSE_KEYS else handle
             case "window" if moved:
-                by_hand = previous == "key" and last in _SWITCH_KEYS
-                if previous in ("click", "key") and not by_hand:
-                    continue  # that click or key opened the window
                 # The order of windows differs next time, so the name replaces Alt+Tab and windows in between.
                 while steps and (steps[-1].action == "switch_window" or steps[-1] in _SWITCH_KEYS):
                     steps.pop()
                 steps.append(Step("switch_window", text=_window_name(e.window)))
             case "navigate" if e.url.startswith(("http://", "https://")):
-                if _is_address_bar(last):
+                # navigate brings our Chrome to the front itself.
+                while steps and (steps[-1].action == "switch_window" or _is_address_bar(steps[-1])):
                     steps.pop()
                 steps.append(Step("navigate", text=e.url))
                 typed += [value for _, value in parse_qsl(urlsplit(e.url).query)]  # words typed as a search
+            case _:
+                continue  # no step, so nothing brings the window of this event to the front
+        front = handle
     return Draft(steps, list(dict.fromkeys(t for t in typed if t.strip())))
 
 

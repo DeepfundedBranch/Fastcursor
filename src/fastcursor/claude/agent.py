@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from ..errors import ActionFailed, Blocked, ClaudeUnavailable, Declined, FastcursorError, LimitReached, Stopped
 from ..interfaces import UI, Backend, Browser, Desktop, Surface
 from ..model import CHROME, Element, RunResult, Status, Step, StepResult, WindowInfo
+from ..steplog import StepLog
 from . import prompt
 from .usage import Usage
 
@@ -34,11 +35,20 @@ class _GaveUp(FastcursorError):
 
 
 class ClaudeAgent:
-    """`executor` needs run_step, ask, session, active and control (see executor.py)."""
+    """`executor` needs run_step, check_front, ask, session, active and control (see executor.py)."""
 
-    def __init__(self, backend: Backend, executor, ui: UI, usage: Usage, desktop: Desktop, browser: Browser):
+    def __init__(
+        self,
+        backend: Backend,
+        executor,
+        ui: UI,
+        usage: Usage,
+        desktop: Desktop,
+        browser: Browser,
+        log: StepLog | None = None,
+    ):
         self.backend, self.executor, self.ui, self.usage = backend, executor, ui, usage
-        self.desktop, self.browser = desktop, browser
+        self.desktop, self.browser, self.log = desktop, browser, log
 
     def run(self, goal: str, status: Status | None = None, done_steps: list[Step] | None = None) -> RunResult:
         """`done_steps` are the steps of a broken route that already worked. The result holds only new steps.
@@ -99,7 +109,7 @@ class _Conversation:
         while True:
             surface, elements, screen, picture = self._look()
             image = None
-            if want_image or not elements:
+            if self.window and (want_image or not elements):
                 image, text = surface.screenshot(), f"{text}\n{prompt.SCREENSHOT}".lstrip()
             want_image = False
             reply = self._ask(f"{text}\n{screen}", self.tier, image)
@@ -128,12 +138,15 @@ class _Conversation:
                 text = text if decision.actions else ""
 
     def _look(self) -> tuple[Surface, list[Element], str, prompt.Picture]:
-        front = self.agent.desktop.foreground()  # before the elements, so that a change while reading is noticed
+        # Before the elements: nothing of a game or a window with higher rights may be read, and a change while reading
+        # is noticed.
+        front = self.executor.check_front()
         surface = self.executor.active()
         if surface.name == CHROME:
             self._wait_for_data()
-        elements = prompt.pick(surface.elements(), self.goal)
-        self.window = window = front or self.agent.desktop.foreground()
+        # Without a window in front there is only our own one, or the lock screen. Claude can still open a program.
+        elements = prompt.pick(surface.elements(), self.goal) if front else []
+        self.window = window = front
         app, title, area, url = (window.app, window.title, window.rect, "") if window else ("", "", None, "")
         if surface.name == CHROME:  # its elements count from the corner of the page, not of the window
             title, area, url = self.agent.browser.title(), None, self.agent.browser.url()
@@ -162,7 +175,13 @@ class _Conversation:
         self._show(state="waiting", step="", model=model)
         self.calls += 1
         first = self.calls == 1
-        reply = self.agent.backend.ask(text, tier=tier, new=first, image=image, stop=control.is_stopped)
+        start, reply = time.perf_counter(), None
+        try:
+            reply = self.agent.backend.ask(text, tier=tier, new=first, image=image, stop=control.is_stopped)
+        finally:
+            if self.agent.log:
+                self.agent.log.event("claude", tier=tier, model=reply.model if reply else "", ok=bool(reply),
+                                     image=bool(image), ms=round((time.perf_counter() - start) * 1000, 1))  # fmt: skip
         control.checkpoint()
         self._show(state="running", model=reply.model)
         return reply.text
@@ -175,7 +194,10 @@ class _Conversation:
             step = action.step
             self._show(step=step.describe(), step_number=self.status.step_number + 1)
             try:
-                if self._window_changed(step):  # the executor checks again right before it acts
+                # The executor checks again right before it acts. After "open" only the executor can tell: many programs
+                # show a small window first, and it follows them to the real one.
+                started = i and actions[i - 1].step.action == "open_app"
+                if not started and self._window_changed(step):
                     raise ActionFailed("Another window came to the front.")
                 if step.action == "navigate":
                     self._check_site(step.text)

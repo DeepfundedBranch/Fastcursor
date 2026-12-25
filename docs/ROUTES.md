@@ -50,12 +50,13 @@ The heading `## Steps` and one `yaml` block below it. Each step has one action.
 | `click` | `click: {role: button, name: Save}` | `button: right` or `middle`, `amount: 2` for a double click |
 | `type` | `type: "{query}"` | `into: {...}` the field, `replace: true` clears the field first, `in` |
 | `key` | `key: ctrl+shift+t` | `in` |
-| `scroll` | `scroll: down` (`up`, `left`, `right`) | `amount: 5`, `in` |
+| `scroll` | `scroll: down` (`up`, `left`, `right`) | `amount: 5`, `into: {...}` the list or area to scroll, `in` |
 | `wait_for` | `wait_for: {role: button, name: Done}` | |
 | `window` | `window: close` (`minimize`, `maximize`, `restore`) | |
 
 `in: chrome` means the page in the dedicated Chrome, `in: windows` means a Windows program. Without it, `type`, `key`
-and `scroll` go to whatever is active.
+and `scroll` go to whatever is active. So start with `switch_window` or `open_app` when a route begins with one of them.
+`key` has no `into`: put a `click` on the field before it.
 
 `click`, `wait_for` and `into` describe an element with one or more of these keys:
 
@@ -74,6 +75,7 @@ and `scroll` go to whatever is active.
   with a comma or a brace. Inside double quotes, write `\n` for a new line, `\"` for a quote and `\\` for a backslash.
 - A literal `{word}` in small letters cannot be written, because it always means a parameter.
 - Limits: 200 steps, 10,000 characters per text, `amount` from 1 to 100, only `http` and `https` addresses.
-- A file with a mistake is not used. fastcursor names the file and the problem at startup.
+- A file with a mistake is not used. fastcursor names the file and the problem at startup, and at the next command
+  after you changed the file.
 - When you save a route again, fastcursor changes only `command`, `also` and the steps. Comments inside the steps block
   are lost, everything else stays.

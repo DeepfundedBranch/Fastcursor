@@ -112,9 +112,16 @@ _CHAT_TITLE = re.compile(
     r"|linkedin|proton mail)\b|/ x\b"
 )
 
+# The two shell hosts show the quick settings (Win+A).
 _SETTINGS_APPS = frozenset(
     "systemsettings.exe control.exe mmc.exe regedit.exe msiexec.exe taskschd.exe rundll32.exe msconfig.exe "
-    "optionalfeatures.exe netplwiz.exe useraccountcontrolsettings.exe sechealthui.exe".split()
+    "optionalfeatures.exe netplwiz.exe useraccountcontrolsettings.exe sechealthui.exe "
+    "shellexperiencehost.exe shellhost.exe".split()
+)
+# Buttons of the Microsoft Store that install something, but are harmless words elsewhere.
+_STORE_BUTTON = re.compile(
+    r"(?:get updates|update|pobierz|zaktualizuj|aktualizuj|uaktualnij|(?:alle )?aktualisieren|updates abrufen|abrufen"
+    r"|herunterladen|(?:tout )?mettre à jour|obtenir|télécharger|actualizar|obtener|descargar)\b"
 )
 _SETUP_APP = re.compile(r"setup|install|^unins|^systemproperties")
 # In a settings program these only lead to another page. Everything else can change a setting.
@@ -265,6 +272,14 @@ def _is_settings(window: WindowInfo | None, url: str) -> bool:
     return url.startswith(_SETTINGS_PAGES) or app in _SETTINGS_APPS or bool(_SETUP_APP.search(app))
 
 
+def _is_store(window: WindowInfo | None) -> bool:
+    """The Microsoft Store. For a moment its window can belong to the frame process of all Store apps."""
+    if window is None:
+        return False
+    framed = window.app == "applicationframehost.exe" and _clean(window.title) == "microsoft store"
+    return framed or window.app == "winstore.app.exe"
+
+
 def _changes_setting(step: Step, keys: str, element: Element | None) -> bool:
     """False for what only moves around in a settings program."""
     role = element.role if element else ""
@@ -292,6 +307,8 @@ def _button_risk(name: str, element: Element, window: WindowInfo | None, button:
     """The same for a button that can be in the dialog around `element`. There "OK" is as risky as the text above it."""
     if kind := _risk(name, button):
         return kind
+    if button and _is_store(window) and _STORE_BUTTON.match(name):
+        return "Install or uninstall"
     if not element.dialog or not _CONFIRM.match(name):
         return None
     text = _clean(element.dialog)

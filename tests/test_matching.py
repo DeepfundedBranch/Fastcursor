@@ -54,6 +54,9 @@ def sure(command, routes=ALL):
         ("play thriller", PLAY, {"song": "thriller"}),
         ("play dancing on the ceiling on spotify", SPOTIFY, {"song": "dancing on the ceiling"}),
         ("send go to hell to Bob", SEND, {"text": "go to hell", "person": "Bob"}),
+        ("search for Cats on youtube", YOUTUBE, {"query": "Cats"}),
+        ("search foreign cats on youtube", YOUTUBE, {"query": "foreign cats"}),
+        ("play for you", PLAY, {"song": "for you"}),
         ("message Bob see you\nat 5", MESSAGE, {"person": "Bob", "text": "see you\nat 5"}),
         ("Open Work Mail", MAIL, {}),
     ],
@@ -74,6 +77,7 @@ def test_exact(command, expected, params):
         ("opne work mail", MAIL, {}),
         # another word order
         ("on youtube search cats", YOUTUBE, {"query": "cats"}),
+        ("youtube search for cats", YOUTUBE, {"query": "cats"}),
         ("search youtube for funny cats", YOUTUBE, {"query": "funny cats"}),
         ("on youtube serch how to search", YOUTUBE, {"query": "how to search"}),
         ("to Bob send hello", SEND, {"text": "hello", "person": "Bob"}),
@@ -99,6 +103,37 @@ def test_sure_fuzzy(command, expected, params):
 def test_nothing_fits(command):
     found = match(command, ALL, Stats())
     assert found.sure is None and found.maybe == []
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("export report", [("export report as pdf", {}), ("export report as csv", {}), ("export report as png", {})]),
+        ("the report", [("export report as pdf", {}), ("export report as csv", {}), ("export report as png", {})]),
+        ("youtube lofi", [("search {query} on youtube", {"query": "lofi"})]),
+        ("play thriller", [("play {song} on spotify", {"song": "thriller"})]),
+        ("open youtube", []),
+        ("what should I play", []),
+        ("don't play thriller", []),
+        ("play thriller and then close it", []),
+        ("play thriller on radio", []),
+        ("export report to Bob", []),
+        ("send hello Bob", []),
+        ("on the", []),
+    ],
+)
+def test_asks_when_a_part_fits(command, expected):
+    templates = [f"export report as {kind}" for kind in ("pdf", "csv", "png", "svg")]
+    routes = [route(t) for t in (*templates, "search {query} on youtube", SPOTIFY.template, SEND.template)]
+    found = match(command, routes, Stats())
+    assert found.sure is None
+    assert [(m.route.template, m.params) for m in found.maybe] == expected
+
+
+def test_parts_are_ranked_by_success():
+    routes = [route(f"export report as {i}x", name=str(i)) for i in range(99)]
+    found = match("export report", routes, Stats(**{"70": (0.9, 9), "80": (0.8, 9)}))
+    assert [m.route.name for m in found.maybe] == ["70", "80", "0"]
 
 
 def test_no_routes():
@@ -221,7 +256,9 @@ def test_fast_with_500_routes():
         for _ in range(490)
     ]
     match("warm up", routes, Stats())
-    for command in ("serch cats on youtbe", "search " + "some long text " * 100 + "on youtube"):
+    commands = ("serch cats on youtbe", "search " + "some long text " * 100 + "on youtube", "search cats on nothing")
+    for command in commands:
         start = time.perf_counter()
-        assert match(command, routes, Stats()).sure.route is YOUTUBE
+        found = match(command, routes, Stats()).sure
+        assert (found and found.route) is (None if "nothing" in command else YOUTUBE)
         assert time.perf_counter() - start < 0.025

@@ -9,7 +9,7 @@ from fastcursor.app import App, SingleInstance
 from fastcursor.claude.usage import Usage
 from fastcursor.errors import FastcursorError
 from fastcursor.interfaces import RouteForm
-from fastcursor.model import AppEntry, RecordedEvent
+from fastcursor.model import AppEntry, RecordedEvent, Route, Step
 
 
 class ShellUI(FakeUI):
@@ -81,6 +81,38 @@ def test_no_box_over_a_running_command(make):
     app._busy.set()
     app.open_box()
     assert app.ui.boxes == 0 and "still running" in app.ui.notes[-1]
+
+
+def test_a_full_screen_game_ends_a_recording_and_sees_no_form(make):
+    app = make(ui=ShellUI(form=RouteForm("Copy", "copy my notes", {})))
+    app.start()
+    app.start_recording()
+    app.desktop.recording(RecordedEvent("key", keys="ctrl+c"))
+    app.desktop.d3d_fullscreen = True
+    app.guard._on_fullscreen()  # what the guard does at its next look
+    assert app._events is None
+    time.sleep(0.05)
+    assert not app.ui.asked  # the form waits until the game has gone
+    app.desktop.d3d_fullscreen = False
+    wait_for(lambda: app.store.routes)
+
+
+def test_an_open_chrome_is_found_at_the_start_and_with_the_box(make):
+    app = make()
+    looks = []
+
+    def connect():
+        looks.append(threading.current_thread().name)
+        app.browser.connected = len(looks) == 2
+        return app.browser.connected
+
+    app.browser.connect_running = connect
+    app.start()
+    wait_for(lambda: len(looks) == 1)
+    app.open_box()
+    wait_for(lambda: len(looks) == 2)
+    app.open_box()
+    assert looks == ["find-chrome"] * 2  # never in the thread of the interface, and not when it is connected
 
 
 def test_claude_success_can_be_saved_and_replayed_without_claude(make):
@@ -167,6 +199,21 @@ def test_a_recording_survives_a_mistake_in_the_form(make):
     assert [r.template for r in app.store.routes] == ["press save"]
     assert ui.asked[1][:2] == ("Bad", "{text}")
     assert any("could not be read" in note for note in ui.notes)
+
+
+def test_a_recording_after_a_stopped_command_can_replace_a_route(make):
+    ui = ShellUI(form=RouteForm("New", "tidy up", {}))
+    app = make(ui=ui)
+    app.start()
+    app.store.save(Route("Old", "tidy up", [Step("key", text="a")]))
+    # Like the real one: after Stop only the question of the save form gets an answer.
+    ui.confirm = lambda question, detail="", saving=False: saving or not app.control.stopped
+    app.stop()
+    app.start_recording()
+    app.desktop.recording(RecordedEvent("key", keys="ctrl+s"))
+    app.stop()
+    wait_for(lambda: app.store.routes[0].steps[0].text == "ctrl+s")
+    assert app.control.stopped and len(app.store.routes) == 1
 
 
 def test_only_one_instance(tmp_path):

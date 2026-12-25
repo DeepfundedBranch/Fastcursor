@@ -9,7 +9,21 @@ from PIL import ImageGrab
 
 from ..errors import ActionFailed
 from ..model import Monitor, Rect
-from .winapi import _FUNCTYPE, BOOL, DWORD, HANDLE, LONG, LPARAM, RECT, UINT, _declare, _library, _user32
+from .winapi import (
+    _FUNCTYPE,
+    BOOL,
+    DWORD,
+    HANDLE,
+    LONG,
+    LPARAM,
+    POINT,
+    RECT,
+    UINT,
+    MonitorFromPoint,
+    _declare,
+    _library,
+    _user32,
+)
 
 
 class MONITORINFO(Structure):
@@ -29,6 +43,14 @@ GetDpiForMonitor = _declare(_library("shcore"), "GetDpiForMonitor", LONG, HANDLE
 def per_monitor_aware() -> bool:
     """Asks Windows, because a compatibility setting of the program can override what the program chose."""
     return GetAwarenessFromDpiAwarenessContext(GetThreadDpiAwarenessContext()) == 2
+
+
+def work_area(x: int, y: int) -> Rect | None:
+    """The monitor at a screen pixel, without the taskbar."""
+    info = MONITORINFO(cbSize=sizeof(MONITORINFO))
+    if not GetMonitorInfoW(MonitorFromPoint(POINT(x, y), 0), byref(info)):
+        return None
+    return Rect(info.rcWork.left, info.rcWork.top, info.rcWork.right, info.rcWork.bottom)
 
 
 def monitors() -> list[Monitor]:

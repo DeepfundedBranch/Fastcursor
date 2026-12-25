@@ -181,13 +181,20 @@ class Choose(Question):
         self._rows.show(lines, self._selected - first)
 
 
+def has_word(template: str) -> bool:
+    """A command that is only parameters would match everything."""
+    return bool(re.search(r"\w", re.sub(r"\{\w+\}", "", template)))
+
+
 class TypedText:
     """One typed text in the save form, with the choice to make it a parameter."""
 
     def __init__(self, form: EditRoute, name: str, text: str):
         self._form, self.name, self.text = form, name, text
         self.used = False
+        self._unticked = False  # by the user, so it is not proposed again
         self._placed = name  # the last valid name: the template holds {this}
+        self._written = " ".join(text.split())  # what {this} replaced, as the user wrote it
 
     def build(self, dialog: Dialog, grid: tk.Frame, row: int) -> None:
         self.used = self.name in params_in(self._form.template)
@@ -202,16 +209,39 @@ class TypedText:
         self._entry.bind("<KeyRelease>", self._renamed)
         self._draw()
 
-    def _toggle(self) -> None:
-        self.used = not self.used
-        if not self.used:
-            self._form.template = self._form.template.replace(f"{{{self._placed}}}", self.text)
-        elif not self._form.name_problem(self):
-            # Only whole words count: the text "a" is not part of "save".
-            word = rf"(?<![\w{{]){re.escape(self.text)}(?![\w}}])"
-            self._form.template = re.sub(word, lambda _: f"{{{self.name}}}", self._form.template, count=1, flags=re.I)
-            self._placed = self.name
+    def tick(self) -> None:
+        self.used, self._unticked, self._placed = True, False, self.name
         self._draw()
+
+    def propose(self) -> bool:
+        """Make this a parameter when the command has the text, unless the user does not want it."""
+        placed = self.used and self.name in params_in(self._form.template)
+        if placed or self._unticked or self._form.name_problem(self) or not self._place():
+            return False
+        self.tick()
+        return True
+
+    def _place(self) -> bool:
+        """Put {name} in the place of the text. Only whole words count: the text "a" is not part of "save"."""
+        words = r"\s+".join(map(re.escape, self.text.split()))
+        found = re.search(rf"(?<![\w{{]){words}(?![\w}}])", self._form.template, re.I) if words else None
+        if not found:
+            return False
+        template = f"{found.string[: found.start()]}{{{self.name}}}{found.string[found.end() :]}"
+        if not has_word(template):
+            return False
+        self._form.template, self._written = template, found[0]
+        return True
+
+    def _toggle(self) -> None:
+        if self.used:
+            self.used, self._unticked = False, True
+            self._form.template = self._form.template.replace(f"{{{self._placed}}}", self._written)
+            self._draw()
+        else:
+            if not self._form.name_problem(self):
+                self._place()
+            self.tick()
         self._form.changed()
 
     def _renamed(self, _event) -> None:
@@ -253,6 +283,7 @@ class EditRoute(Question):
 
         dialog.label(body, "Save this route", size=18, bold=True).pack(fill="x")
         self._template = field("Command that starts it", self._start[0])
+        self._template.bind("<FocusOut>", self._left_template)
         self._name = field("Name (when empty: the command)", self._start[1])
         heading(f"Steps ({len(self._steps)})")
         steps = tk.Listbox(body, height=min(len(self._steps), self.STEPS), font=dialog.font(), bg=BACKGROUND, fg=TEXT,
@@ -270,7 +301,9 @@ class EditRoute(Question):
                 typed.build(dialog, grid, row)
         self._problem = dialog.label(body, colour=BAD)
         self._problem.pack(fill="x", pady=(px(12), 0))
-        self._show = lambda text: self._problem.configure(text=fit(dialog.font(), text, width, 2))
+        self._show = lambda text, colour=BAD: self._problem.configure(
+            text=fit(dialog.font(), text, width, 2), fg=colour
+        )
         row = dialog.buttons(body)
         self._save = lambda: self._submit(dialog)
         dialog.button(row, "Save", self._save, main=True, width=8).pack(side="left", padx=(0, px(8)))
@@ -291,11 +324,27 @@ class EditRoute(Question):
         self._template.insert(0, text)
 
     def changed(self) -> None:
+        for t in self._typed:
+            if not t.used and t.name in params_in(self.template) and not self.name_problem(t):
+                t.tick()  # the user wrote {name}
         self._show(self._find_problem())
 
-    def _submit(self, dialog: Dialog) -> None:
+    def _left_template(self, _event) -> None:
+        focus = self._template.focus_get()  # None: the user went to another program, maybe in the middle of typing
+        if focus and focus.winfo_toplevel() is self._template.winfo_toplevel():
+            self._propose()
+
+    def _propose(self) -> bool:
+        """Turn typed texts in the command into parameters. The user sees it before anything is saved."""
         self.changed()
-        if not self._find_problem():
+        longest_first = sorted(self._typed, key=lambda t: -len(t.text))
+        names = [f"{{{t.name}}}" for t in longest_first if t.propose()]
+        if names and not self._find_problem():
+            self._show(f"Typed text is now a parameter: {', '.join(names)}. Save, or clear its check mark.", TEXT)
+        return bool(names)
+
+    def _submit(self, dialog: Dialog) -> None:
+        if not self._propose() and not self._find_problem():
             template = self.template.strip()
             params = {t.name: t.text for t in self._typed if t.used}
             dialog.answer(RouteForm(self._name.get().strip() or template, template, params))
@@ -317,11 +366,12 @@ class EditRoute(Question):
         found = params_in(template)
         for t in used:
             if t.name not in found:
-                return f'Write {{{t.name}}} in the command, at the place of "{shorten(t.text, 40, placeholder="…")}".'
+                text = shorten(t.text, 40, placeholder="…")
+                return f'Write {{{t.name}}} in the command, at the place of "{text}", or clear its check mark.'
         if extra := set(found) - {t.name for t in used}:
             return f"No typed text has the parameter name {{{min(extra)}}}. Remove it from the command."
         if template.count("{") != len(found) or template.count("}") != len(found):
             return "Write each parameter once, like {query}, and use { and } for nothing else."
-        if not re.search(r"\w", re.sub(r"\{\w+\}", "", template)):
+        if not has_word(template):
             return "The command needs at least one word that is not a parameter."
         return ""

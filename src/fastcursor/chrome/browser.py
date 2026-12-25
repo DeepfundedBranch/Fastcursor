@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import subprocess
+import threading
 import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import Future
@@ -109,22 +110,27 @@ class Chrome:
         self._started = False  # the tabs that were open at the start are known
         self._marked = float("inf")  # time of the last mark()
         self._watching = False  # loading() is in use
+        self._connecting = threading.RLock()  # the app looks for a running Chrome in the background
 
     # ---- connection
 
     def start(self) -> None:
-        if self.connect_running():
-            return
-        self._process, address = launch.launch(self._path, self._profile, self._args)
-        if not self._connect(address):
-            raise ActionFailed("Chrome started, but does not accept the connection.")
+        with self._connecting:
+            if self.connect_running():
+                return
+            self._process, address = launch.launch(self._path, self._profile, self._args)
+            if not self._connect(address):
+                raise ActionFailed("Chrome started, but does not accept the connection.")
 
     def connect_running(self) -> bool:
         """Connect when the dedicated Chrome runs. Never launches it."""
         if self.running():
             return True
-        address = launch.endpoint(self._profile)
-        return bool(address) and self._connect(address)
+        with self._connecting:
+            if self.running():
+                return True
+            address = launch.endpoint(self._profile)
+            return bool(address) and self._connect(address)
 
     def _connect(self, address: tuple[int, str]) -> bool:
         self._tabs, self._active, self._started = {}, None, False

@@ -1,5 +1,6 @@
 import threading
 import time
+from dataclasses import replace
 from unittest.mock import Mock
 
 import pytest
@@ -12,6 +13,7 @@ from fastcursor.errors import (
     Blocked,
     Declined,
     NeedsHigherRights,
+    NotAnswering,
     ProtectedApp,
     Stopped,
     TargetNotFound,
@@ -142,6 +144,36 @@ def test_nothing_happens_next_to_a_protected_game(make):
     assert rig.actions == []
 
 
+def test_check_front(make, monkeypatch):
+    monkeypatch.setattr("os.getpid", lambda: 77)
+    box = WindowInfo(9, "fastcursor", "pythonw.exe", 77)
+    rig = make(windows=[box, NOTEPAD])
+    rig.later(0.03, lambda: rig.desktop.window_list.remove(box))
+    assert rig.executor.check_front() == NOTEPAD  # waits until the command box has closed
+    rig.desktop.window_list = [box]
+    assert rig.executor.check_front() is None
+    rig.control.stop()
+    with pytest.raises(Stopped):
+        rig.executor.check_front()
+
+
+@pytest.mark.parametrize(
+    "prepare, error",
+    [
+        (lambda d: d.processes.add("cs2.exe"), ProtectedApp),
+        (lambda d: setattr(d, "d3d_fullscreen", True), ProtectedApp),
+        (lambda d: d.window_list.insert(0, WindowInfo(5, "Counter-Strike 2", "cs2.exe")), ProtectedApp),
+        (lambda d: setattr(d, "blocked", "It runs as administrator."), NeedsHigherRights),
+        (lambda d: (d.window_list.clear(), d.processes.add("cs2.exe")), ProtectedApp),
+    ],
+)
+def test_check_front_refuses_games_and_higher_rights(make, prepare, error):
+    rig = make()
+    prepare(rig.desktop)
+    with pytest.raises(error):
+        rig.executor.check_front()
+
+
 def test_window_with_higher_rights(make):
     rig = make(screen=[element("button", "OK")])
     rig.desktop.blocked = "Task Manager runs as administrator."
@@ -211,6 +243,75 @@ def test_element_from_claude_is_read_again(make):
     with pytest.raises(TargetNotFound, match="gone"):
         rig.step("click", element=button, source="claude")
     assert len(rig.actions) == 1
+
+
+@pytest.mark.parametrize(
+    "role, now",
+    [
+        ("listitem", {"name": "Bob"}),  # rows that scroll reuse the same elements
+        ("button", {"name": "Unmute"}),
+        ("button", {"role": "edit"}),
+        ("checkbox", {"value": "checked"}),
+    ],
+)
+def test_an_element_that_is_another_one_now(make, role, now):
+    chosen = element(role, "Mute")
+    rig = make(screen=[chosen])
+    rig.desktop.refresh = lambda e: replace(chosen, **now)
+    with pytest.raises(TargetNotFound, match="has changed"):
+        rig.step("click", element=chosen, source="claude")
+    rig.desktop.refresh = lambda e: replace(chosen, name="&mute ", rect=Rect(5, 5, 9, 9))
+    rig.step("click", element=chosen, source="claude")
+    assert len(rig.actions) == 1
+
+
+def test_an_element_that_changes_during_the_question(make):
+    send = element("button", "Send")
+    rig = make(screen=[send])
+    during_question(rig, lambda: setattr(rig.desktop, "refresh", lambda e: replace(send, name="Send to all")))
+    with pytest.raises(TargetNotFound, match="has changed"):
+        rig.step("click", SEND)
+    assert rig.actions == []
+
+
+def busy(function, times):
+    """The same function of a program that does not answer the first times."""
+    left = iter(range(times))
+
+    def ask(*args):
+        if next(left, None) is not None:
+            raise NotAnswering("The window does not answer.")
+        return function(*args)
+
+    return ask
+
+
+@pytest.mark.parametrize("name, step", [("find", ("wait_for", OK)), ("find", ("click", OK)),
+                                        ("focused", ("type", None, "hi")), ("focused", ("key", None, "enter")),
+                                        ("elements", ("click", Target(point=(0.5, 0.5))))])  # fmt: skip
+def test_a_program_that_does_not_answer_for_a_moment(make, name, step):
+    rig = make(screen=[element("button", "OK", focused=True)])
+    real = getattr(rig.desktop, name)
+    setattr(rig.desktop, name, busy(real, 2))
+    assert rig.step(*step).ok
+    setattr(rig.desktop, name, busy(real, 10_000))
+    rig.executor._limit = 50
+    if step[0] != "wait_for":
+        with pytest.raises(NotAnswering):
+            rig.step(*step)
+
+
+def test_a_wait_looks_often_and_ends_quickly_after_stop(make):
+    rig = make(limit=300)
+    rig.desktop.find = Mock(return_value=None)
+    with pytest.raises(TargetNotFound):
+        rig.step("click", OK)
+    assert rig.desktop.find.call_count > 15
+    rig.later(0.05, rig.control.stop)
+    start = time.monotonic()
+    with pytest.raises(Stopped):
+        rig.step("wait_for", OK)
+    assert time.monotonic() - start < 0.2
 
 
 def test_bare_point(make):
@@ -377,10 +478,113 @@ def test_open_app_ignores_the_window_that_gets_the_focus_back(make):
     assert rig.desktop.foreground() == paint
 
 
-def test_open_app_that_is_in_front_already(make):
-    rig = make(apps=[AppEntry("Notepad", "n")])
+@pytest.mark.parametrize("windows", [[NOTEPAD, WORD], [WORD, NOTEPAD]])
+def test_open_app_that_is_open_already(make, windows):
+    rig = make(apps=[AppEntry("Notepad", "n")], windows=list(windows), limit=2000)
     rig.desktop.launch = lambda app: None
-    assert rig.step("open_app", text="notepad").ok
+    start = time.monotonic()
+    rig.step("open_app", text="notepad")
+    assert rig.desktop.foreground() == NOTEPAD and time.monotonic() - start < 1
+
+
+def test_open_app_that_opens_a_second_window(make):
+    rig = make(apps=[AppEntry("Notepad", "n")])
+    second = WindowInfo(8, "Notes - Notepad", "notepad.exe")
+    rig.desktop.launch = lambda app: rig.later(0.1, lambda: rig.desktop.window_list.insert(0, second))
+    rig.step("open_app", text="notepad")
+    assert rig.desktop.foreground() == second
+
+
+@pytest.mark.parametrize(
+    "title, app", [("Discord - Google Chrome", "chrome.exe"), ("a.txt - Discord++", "discord++.exe")]
+)
+def test_a_window_of_another_app_with_the_same_word(make, monkeypatch, title, app):
+    monkeypatch.setattr("fastcursor.executor.REUSE_MS", 10)
+    rig = make(apps=[AppEntry("Discord", "d")], windows=[WindowInfo(4, title, app)])
+    rig.desktop.launch = lambda app: rig.later(0.1, lambda: rig.desktop.window_list.insert(0, DISCORD))
+    rig.step("open_app", text="discord")
+    assert rig.desktop.foreground() == DISCORD
+
+
+def test_open_app_that_was_just_installed(make):
+    rig = make(apps=[AppEntry("Paint", "p")])
+    reads = []
+
+    def apps(reload=False):
+        reads.append(reload)
+        return [AppEntry("Paint", "p"), AppEntry("Discord", "d")][: 1 + reload]
+
+    rig.desktop.apps = apps
+    rig.step("open_app", text="paint")
+    assert reads == [False]
+    rig.step("open_app", text="discord")
+    assert reads == [False, False, True]
+
+
+DISCORD = WindowInfo(21, "#general - Discord", "discord.exe", 900)
+
+
+@pytest.fixture
+def splash(make):
+    """Discord shows a small window first. The real one comes later than the usual limit."""
+    rig = make(apps=[AppEntry("Discord", "d")], windows=[NOTEPAD], limit=60)
+
+    def launch(app):
+        rig.desktop.window_list.insert(0, WindowInfo(20, "Discord Updater", "discord.exe", 899))
+        rig.later(0.2, lambda: rig.desktop.window_list.pop(0))  # for a moment Notepad is in front again
+        rig.later(0.4, ready)
+
+    def ready():
+        rig.desktop.window_list.append(DISCORD)
+        rig.desktop.screen = [element("button", "Mute", focused=True, app="discord.exe")]
+
+    rig.desktop.launch = launch
+    return rig
+
+
+def test_the_step_after_open_app_waits_for_the_program(splash):
+    mute = Target("button", "Mute", app="discord.exe")
+    run = splash.executor.run([Step("open_app", text="discord"), Step("click", mute), Step("click", OK)])
+    assert splash.actions == [("click", "Mute", "left", 1)]
+    assert not run.ok and run.results[2].ms["find"] < 1000  # only the first search waits longer
+
+
+@pytest.mark.parametrize("pause", [False, True])
+def test_text_after_open_app_goes_to_the_window_that_replaces_the_splash_window(splash, pause):
+    fronts = []
+    splash.desktop.on_action = lambda *_: fronts.append(splash.desktop.foreground())
+
+    def on_step(index, step):
+        if index == 1:
+            time.sleep(0.25)  # the splash window has closed
+            if pause:
+                splash.control.pause()
+                splash.later(0.05, splash.control.resume)
+
+    run = splash.executor.run([Step("open_app", text="discord"), Step("type", text="hi")], on_step=on_step)
+    assert run.ok and fronts == [DISCORD]
+
+
+def test_claude_can_go_on_after_a_splash_window(splash):
+    with splash.executor.session():
+        splash.step("open_app", text="discord", source="claude")
+        first = splash.desktop.foreground()
+        time.sleep(0.25)
+        splash.step("key", text="ctrl+k", source="claude", window=first)
+        assert splash.desktop.foreground() == DISCORD
+        with pytest.raises(ActionFailed, match="Another window"):  # only the first step
+            splash.step("key", text="ctrl+k", source="claude", window=first)
+
+
+def test_a_program_that_closes_after_its_first_window(make, monkeypatch):
+    monkeypatch.setattr("fastcursor.executor.LONG_LIMIT_MS", 100)
+    rig = make(apps=[AppEntry("Paint", "p")])
+    with rig.executor.session():
+        rig.step("open_app", text="paint")
+        rig.desktop.window_list.pop(0)
+        with pytest.raises(ActionFailed, match='"Paint" has closed'):
+            rig.step("type", text="hi")
+    assert rig.actions == [("launch", "Paint")]
 
 
 def test_stop_while_an_app_starts(make):
@@ -469,6 +673,13 @@ def test_wrong_text(make, action, text):
     rig = make()
     with pytest.raises(ActionFailed):
         rig.step(action, text=text)
+    assert rig.actions == []
+
+
+def test_a_key_with_a_target_is_refused(make):
+    rig = make(screen=[element("edit", "Search")])
+    with pytest.raises(ActionFailed, match="Click the element"):
+        rig.step("key", Target("edit", "Search"), "enter")
     assert rig.actions == []
 
 

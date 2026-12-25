@@ -66,6 +66,8 @@ def _table(action: str, rows: dict[str, str]) -> dict[str, Direct]:
 
 
 _FIXED = _table("key", _SHORTCUTS) | _table("window", _WINDOW)
+# A typo in these verbs is corrected. Not in "press" or "click", which can delete or close something.
+_HARMLESS = ("open", "launch", "start", "switch", "focus", "scroll", "volume", "minimize", "maximize")
 _FILLER = {"please", "the", "this", "that", "it", "a"}
 
 # Short names that people use for apps whose Start menu name is longer.
@@ -100,16 +102,31 @@ _ROLE_WORDS = {
 _ROLE = re.compile(rf"(.+) ({'|'.join(_ROLE_WORDS)})", re.IGNORECASE)
 
 
-def parse(command: str, desktop: Desktop, browser: Browser | None = None) -> Direct | None:
-    """The built-in command in the text. None when there is none, or when the text asks for more."""
+def parse(
+    command: str, desktop: Desktop, browser: Browser | None = None, check: Callable[[], object] | None = None
+) -> Direct | None:
+    """The built-in command in the text. None when there is none, or when the text asks for more.
+
+    `check` is called before the screen is read, which only a click needs. It raises when that is not allowed.
+    """
     if m := _TYPE.fullmatch(command):
         text = m[1]
         return None if _TYPE_MORE.search(text.rstrip()) else _direct(Step("type", text=text))
     text = re.sub(r"^please | please$", "", " ".join(command.split()), flags=re.IGNORECASE)
+    if direct := _find(text, desktop, browser, check):
+        return direct
+    first, _, rest = text.partition(" ")
+    verb = next((v for v in _HARMLESS if locate.typo(v, first.casefold())), None)  # "opne notepad"
+    return _find(f"{verb} {rest}".strip(), desktop, browser, check) if verb else None
+
+
+def _find(text: str, desktop: Desktop, browser: Browser | None, check: Callable[[], object] | None) -> Direct | None:
     if fixed := _FIXED.get(" ".join(w for w in text.casefold().rstrip(".!").split() if w not in _FILLER)):
         return fixed
     for pattern, handler in _PATTERNS:
         if m := pattern.fullmatch(text):
+            if check and handler is _click:
+                check()
             return handler(m, desktop, browser)
     return None
 

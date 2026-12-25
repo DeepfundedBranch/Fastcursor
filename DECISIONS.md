@@ -46,7 +46,17 @@ Written while building, without asking. Each one can be changed.
   handle to a process, so it does not touch protected programs.
 - **Not in the default game list:** `steam.exe`, `vgc.exe`, `vgtray.exe` and `faceitservice.exe`. They can run all day,
   and then fastcursor could never start. Remove the `#` to protect them too.
-- An unknown full-screen Direct3D program also blocks every action.
+- An unknown full-screen Direct3D program also blocks every action, and ends a recording.
+- **When fastcursor closes**, the process ends at once. It does not wait for calls that hang in another program, because a
+  game may be starting.
+- **After "open app"** the next step waits up to 10 s for its target, because programs such as Discord show a small window
+  first. A program that has a window already gets 0.5 s to open a new one.
+- **Text fields of Chromium programs** (Discord, Slack, Spotify) get real key input. They ignore a text that is set
+  through UI Automation, and would send nothing.
+- The list of installed programs loads at startup, and once more when a command names an unknown program.
+- **An element that Claude chose** must still have the same name, role and check mark right before the action. A label with
+  a live counter counts as changed, and then Claude looks again.
+- After a restart, fastcursor connects to its own Chrome again when that is still open.
 - **Hotkeys:** Ctrl+Shift+Space opens the command box and Ctrl+Alt+End stops. Ctrl+Alt with a letter was avoided,
   because AltGr types letters on many keyboard layouts.
 - Automatic start with Windows is off by default (`install.ps1 -Autostart`). After a game, start fastcursor yourself.
@@ -75,7 +85,11 @@ Written while building, without asking. Each one can be changed.
   screen that are one word, or contain a name such as "@Martin", must match exactly. "Unmute" is never "Mute".
 - Known risk: a route with a fixed name, such as "message marina {text}", also runs for "message martina hi", because
   that looks like a typo. Use {name} instead of a fixed name. The question before sending still comes.
-- Built-in commands come before routes, as specified. A route with the same words as a built-in command never runs.
+- Built-in commands come before routes, as specified. A route with the same words as a built-in command would never run,
+  so the form that saves a route refuses it.
+- When a command shares important words with routes but fits none of them, the app shows up to three, best success first.
+  "Ask Claude" is the last choice. This costs one key press now and then, and saves a Claude call when a route was meant.
+- Typos are corrected in harmless first words only, such as "opne notepad", never in "press" or "click".
 - The safety questions depend on button words in English, Polish, German, French and Spanish, and on lists of programs and
   websites in `safety.py`. In other languages some questions will be missing.
 - Extra questions: "Don't save", "Shut down", "Run anyway", Enter in chat and mail programs, and command lines. Claude may
@@ -91,7 +105,10 @@ Written while building, without asking. Each one can be changed.
 
 - In questions, No is preselected, and keys and clicks in the first 300 ms are ignored, because you may still be typing.
 - While a command runs, the hotkey only shows a message. The box would take the focus from the program in use.
-- The panel is always on top at the bottom right. A click target below it is refused, never clicked by accident.
+- The panel is always on top at the bottom right. When it covers the target of a real click, it moves to another corner.
+  If that takes longer than 0.2 s, the click is refused, never sent to the panel.
+- In the form that saves a route, typed text that is part of the command becomes a parameter. The first Save shows this
+  proposal, the second one saves. Clearing the check mark puts your text back.
 - The form that saves a route can stay open while you give the next command. Stop does not close it.
 - fastcursor's own hotkeys are left out of recordings. Drags are recorded as clicks.
 

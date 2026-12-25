@@ -105,7 +105,9 @@ class TkUI:
 
     # UI protocol
 
-    def confirm(self, question: str, detail: str = "") -> bool:
+    def confirm(self, question: str, detail: str = "", saving: bool = False) -> bool:
+        if saving:
+            return self._ask(Confirm(question, detail), self._form) is True
         return not self._control.stopped and self._ask(Confirm(question, detail), self._dialog) is True
 
     def choose(self, question: str, options: list[str]) -> int | None:

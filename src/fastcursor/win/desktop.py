@@ -17,9 +17,9 @@ from .recorder import Recorder
 from .settle import SettleWatcher
 from .uia import FIELDS, ITEMS, Layer, Uia, has_page, label
 
-DIALOG_CLASS = "#32770"
 CHROMIUM_CLASS = "Chrome_WidgetWin_"  # Electron programs too: Discord, Slack, VS Code, Spotify
 CHROMIUM_WAIT_S = 1.0
+MOVE_AWAY_S = 0.2
 APPS_WAIT_S = 8
 
 
@@ -36,7 +36,7 @@ class WindowsDesktop:
         self._thread = MessageThread()
         self._settle = SettleWatcher(self._thread)
         self._recorder = Recorder(self._element_at, self._focused_text, self.foreground)
-        self._seen: set[int] = set()  # windows that were read before
+        self._no_page: set[int] = set()  # Chromium windows where waiting for the page did not help
         self._closed = False
 
     # Life
@@ -83,14 +83,36 @@ class WindowsDesktop:
         return self._uia.result()
 
     def elements(self) -> list[Element]:
-        window = self._readable_window()
-        return self.uia.elements(window, self._layers(window), _is_dialog(window)) if window else []
+        """Chromium describes the page only after a program has asked for it, and stops when nobody asks any more.
+
+        The first answer then holds little more than the title bar. So ask again until the page is there.
+        """
+        window = self.foreground()
+        if not window:
+            return []
+        found = self._read(window)
+        if _is_chromium(window):
+            end = time.monotonic() + CHROMIUM_WAIT_S
+            while not has_page(found) and window.handle not in self._no_page:
+                if time.monotonic() > end:
+                    self._no_page.add(window.handle)
+                    break
+                time.sleep(0.02)
+                found = self._read(window)
+            if has_page(found):
+                self._no_page.discard(window.handle)
+        return found
+
+    def _read(self, window: WindowInfo) -> list[Element]:
+        return self.uia.elements(window, self._layers(window), windows.is_dialog(window.handle))
 
     def find(self, target: Target) -> Element | None:
-        window = self._readable_window()
+        window = self.foreground()
         if not window:
             return None
-        return self._in_dialog(self.uia.find(target, window, self._layers(window), _is_dialog(window)), window)
+        return self._in_dialog(
+            self.uia.find(target, window, self._layers(window), windows.is_dialog(window.handle)), window
+        )
 
     def refresh(self, element: Element) -> Element | None:
         return self._in_dialog(self.uia.refresh(element), self.foreground())
@@ -105,7 +127,7 @@ class WindowsDesktop:
         return self.uia.focused(window, text=True) if window else None
 
     def _in_dialog(self, element: Element | None, window: WindowInfo | None) -> Element | None:
-        return self.uia.in_dialog(element, window, _is_dialog(window)) if element and window else element
+        return self.uia.in_dialog(element, window, windows.is_dialog(window.handle)) if element and window else element
 
     def screenshot(self, max_side: int = 1280) -> bytes:
         return screen.screenshot(self._front().rect, max_side)
@@ -118,21 +140,6 @@ class WindowsDesktop:
         window = self.foreground()
         if not window or not window.rect:
             raise ActionFailed("No window is in front.")
-        return window
-
-    def _readable_window(self) -> WindowInfo | None:
-        """The window in front, once it has something to read.
-
-        Chromium describes the page only after a program has asked for it, so the first answer holds
-        little more than the title bar. Ask again until the page is there, once per window.
-        """
-        window = self.foreground()
-        if window and window.handle not in self._seen:
-            self._seen.add(window.handle)
-            if windows.class_name(window.handle).startswith(CHROMIUM_CLASS):
-                end = time.monotonic() + CHROMIUM_WAIT_S
-                while not has_page(self.uia.elements(window, self._layers(window))) and time.monotonic() < end:
-                    time.sleep(0.02)
         return window
 
     @staticmethod
@@ -158,7 +165,7 @@ class WindowsDesktop:
             # Only a real click does what a click does here.
             try:
                 return self._real_click(element)
-            except ActionFailed:  # something covers the row
+            except ActionFailed:  # something covers the row, or it is scrolled out of sight
                 if method := self.uia.click(element):
                     return method
                 raise
@@ -166,16 +173,28 @@ class WindowsDesktop:
 
     def click_point(self, point: tuple[float, float], button: str = "left", count: int = 1) -> str:
         area = self._front().rect
-        return self._click_at(
-            int(area.left + point[0] * area.width), int(area.top + point[1] * area.height), button, count
-        )
+        x, y = int(area.left + point[0] * area.width), int(area.top + point[1] * area.height)
+        self._check_point(x, y)
+        user_input.click(x, y, button, count)
+        return "send_input"
 
     def _real_click(self, element: Element, button: str = "left", count: int = 1) -> str:
         fresh = self._fresh(element)
         point = fresh.rect.center
-        if self._obstacle(*point):  # only another part of it can be clicked
+        if self._problem(fresh, point):  # only another part of it can be clicked
             point = self.uia.clickable_point(fresh)
-        return self._click_at(*point, button, count)
+            if problem := self._problem(fresh, point):
+                raise ActionFailed(problem)
+        user_input.click(*point, button, count)
+        return "send_input"
+
+    def _problem(self, element: Element, point: tuple[int, int]) -> str:
+        """Why a real click at this point would miss the element, else ""."""
+        if obstacle := self._obstacle(*point):
+            return obstacle
+        if element.role in ITEMS and not self.uia.is_at(element, *point):  # half of a row can be scrolled away
+            return f"{label(element)} is not completely visible."
+        return ""
 
     def _fresh(self, element: Element) -> Element:
         fresh = self.uia.refresh(element)
@@ -183,20 +202,23 @@ class WindowsDesktop:
             raise TargetNotFound(f"{label(element)} is no longer on the screen.")
         return fresh
 
-    def _click_at(self, x: int, y: int, button: str, count: int) -> str:
-        self._check_point(x, y)
-        user_input.click(x, y, button, count)
-        return "send_input"
-
     def _check_point(self, x: int, y: int) -> None:
         if obstacle := self._obstacle(x, y):
             raise ActionFailed(obstacle)
 
     def _obstacle(self, x: int, y: int) -> str:
-        """Real input goes to whatever is under the pointer. "" when that is the window in front, else what is wrong."""
+        """Real input goes to whatever is under the pointer. "" when that is the window in front, else what is wrong.
+
+        Our own windows, such as the status panel, make room.
+        """
         if not windows.on_a_monitor(x, y):
             return f"The point {x}, {y} is not on a monitor."
-        front, there = self._front().handle, windows.root_at(x, y)
+        front, moved, end = self._front().handle, set(), time.monotonic() + MOVE_AWAY_S
+        while windows.is_ours(there := windows.root_at(x, y)) and time.monotonic() < end:
+            if there not in moved:
+                windows.move_away(there, x, y)
+                moved.add(there)
+            time.sleep(0.005)
         if there == front or there in windows.popups(front):
             return ""
         return f'Another window ("{windows.title(there)}") covers the target.'
@@ -205,7 +227,8 @@ class WindowsDesktop:
         if element:
             fresh = self._fresh(element)
             _refuse_password(fresh)
-            if replace and self.uia.set_value(fresh, text):
+            # Chromium shows a text that was set, but the page gets no input event and would send nothing.
+            if replace and not _is_chromium(self._front()) and self.uia.set_value(fresh, text):
                 return "set_value"
             if not self.uia.focus(fresh):
                 self._real_click(fresh)
@@ -251,9 +274,10 @@ class WindowsDesktop:
     def window_command(self, window: WindowInfo, command: str) -> bool:
         return windows.command(window.handle, command)
 
-    def apps(self) -> list[AppEntry]:
+    def apps(self, reload: bool = False) -> list[AppEntry]:
         """The list loads in the background after start(). When it takes long, the Start menu shortcuts have to do."""
-        self._apps = self._apps or self._pool.submit(apps.installed)
+        if not self._apps or (reload and self._apps.done()):
+            self._apps = self._pool.submit(apps.installed)
         try:
             return self._apps.result(APPS_WAIT_S)
         except TimeoutError:
@@ -266,7 +290,7 @@ class WindowsDesktop:
     # Guards
 
     def running_processes(self) -> set[str]:
-        return processes.running_processes()
+        return windows.running_processes()
 
     def fullscreen_game(self) -> bool:
         return processes.fullscreen_game()
@@ -303,9 +327,8 @@ class WindowsDesktop:
         self._recorder.stop()
 
 
-def _is_dialog(window: WindowInfo) -> bool:
-    """The text of a message box says what its buttons mean, so it is read as well."""
-    return windows.class_name(window.handle) == DIALOG_CLASS
+def _is_chromium(window: WindowInfo) -> bool:
+    return windows.class_name(window.handle).startswith(CHROMIUM_CLASS)
 
 
 def _refuse_password(element: Element) -> None:

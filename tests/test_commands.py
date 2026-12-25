@@ -42,6 +42,8 @@ def only(command, **kw) -> Step:
         ("open visual studio code", "Visual Studio Code"),
         ("open prompt", "Command Prompt"),
         ("open spotfy", "Spotify"),
+        ("opne notepad", "Notepad"),
+        ("Lanuch the notepad app", "Notepad"),
         ("open word please", "Word"),
         ("open battle.net", "Battle.net"),
         ("open the sims 4", "The Sims 4"),
@@ -99,6 +101,12 @@ def test_navigate(command, url):
         "save the file as notes",
         "copy the first line",
         "find cats",
+        "opne work mail",
+        "tyype hello",
+        "prses delete",
+        "clikc save",
+        "clsoe window",
+        "stat notepad please now",
     ],
 )  # fmt: skip
 def test_no_builtin(command):
@@ -114,6 +122,7 @@ def test_no_builtin(command):
         ("focus on youtube", "cats - YouTube - Google Chrome"),
         ("switch to notes", "notes - Notepad"),
         ("switch to notpad", "Untitled - Notepad"),
+        ("swicth to notes", "notes - Notepad"),
     ],
 )
 def test_switch_window(command, title):

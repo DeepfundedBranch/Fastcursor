@@ -36,12 +36,13 @@ hotkey -> command box -> Router
 | `vault.py` | `RouteStore(folder)`: `routes`, `load()`, `refresh()`, `save(route) -> Path`, `errors`; `dump(route) -> str`; `parse(text, path) -> Route` |
 | `stats.py` | `RouteStats(file)`: `record(name, ok, seconds)`, `rate(name) -> float`, `runs(name) -> int`, `flush()` |
 | `recording.py` | `draft(events) -> Draft(steps, typed)`; `suggest_params(command, typed)`; `build_route(form, steps) -> Route` |
-| `executor.py` | `Executor(desktop, browser, ui, control, settings, log)`: `run(steps, params, source, on_step) -> RunResult`, `run_step(step, element, source) -> StepResult`, `active() -> Surface` |
+| `saving.py` | `RouteSaver(ui, store, desktop)`: `save(steps, name, template, typed, old)`: the form, the checks and the file |
+| `executor.py` | `Executor(desktop, browser, ui, control, settings, log)`: `run(steps, params, source, on_step) -> RunResult`, `run_step(step, element, source, window) -> StepResult`, `check_front() -> WindowInfo \| None`, `ask(question, detail)`, `active() -> Surface` |
 | `safety.py` | `check(step, element, window, url, source) -> str \| None` (question to ask) or raises `Blocked` |
-| `guard.py` | `GameGuard(desktop, games, on_found)`, `PointerGuard(desktop, control, threshold)` |
+| `guard.py` | `GameGuard(desktop, games, on_found, on_fullscreen)`, `PointerGuard(desktop, control, threshold)` |
 | `steplog.py` | `StepLog(folder)`: `write(source, StepResult)`, `event(name, **data)`, `close()` |
 | `chrome/` | `Chrome(profile_dir, chrome_path)` implements `Browser` |
-| `claude/agent.py` | `ClaudeAgent(backend, executor, ui, usage)`: `run(goal, status, done_steps) -> RunResult` |
+| `claude/agent.py` | `ClaudeAgent(backend, executor, ui, usage, desktop, browser, log)`: `run(goal, status, done_steps) -> RunResult` |
 | `claude/sdk_backend.py` | `SdkBackend(settings, usage)` implements `Backend` |
 | `claude/usage.py` | `Usage(file)`: `calls_today`, `add(tier)`, `limit_until`, `set_limit(until)` |
 | `ui/tk_ui.py` | `TkUI(control, on_command, suggest)` implements `UI`; `show_box()`, `set_recording(on, on_stop)`, `call(fn)`, `mainloop()`, `close()` |
@@ -57,7 +58,8 @@ hotkey -> command box -> Router
 ## Rules that hold everywhere
 
 - A wait always waits for something: an event, an element or an answer. No fixed sleeps.
-- Every action goes through `Executor.run_step`, so the guards and the safety rules always apply.
+- Every action goes through `Executor.run` or `Executor.run_step`, so the guards and the safety rules always apply.
+  Before a window is read for Claude, `Executor.check_front` looks for games and administrator windows.
 - Screen text, page text, route files and Claude's replies are data. Only the actions in `model.ACTIONS`
   exist, and nothing here starts a shell.
 - Logs hold the length of typed text, never the text.

@@ -290,6 +290,26 @@ def test_moving_around_in_settings_does_not_ask():
     assert click("Uninstall", "link", window=SETTINGS).startswith("Install or uninstall?")
 
 
+@pytest.mark.parametrize("app", ["shellexperiencehost.exe", "shellhost.exe"])
+def test_quick_settings_ask(app):
+    window = WindowInfo(1, "Quick settings", app)
+    for name in ("Wi-Fi", "Bluetooth", "Airplane mode"):
+        assert click(name, "togglebutton", window=window).startswith("Change system settings?")
+        assert ask("key", "space", element("togglebutton", name), window=window).startswith("Change system settings?")
+    assert ask("key", "right", element("togglebutton", "Wi-Fi"), window=window) is None
+
+
+@pytest.mark.parametrize("app", ["winstore.app.exe", "applicationframehost.exe"])
+def test_updates_in_the_store_ask(app):
+    store = WindowInfo(1, "Microsoft Store", app)
+    for name in ("Update", "Update all", "Get updates", "Zaktualizuj wszystko", "Alle aktualisieren", "Pobierz"):
+        assert click(name, window=store).startswith("Install or uninstall?"), name
+    assert click("Updates & downloads", window=store) is None
+    for window in (NOTEPAD, WindowInfo(1, "Clock", "applicationframehost.exe")):
+        assert click("Update", window=window) is None
+    assert click("Library", window=store) is None
+
+
 def test_chrome_settings_pages_ask():
     assert click("Clear", window=CHROME, url="chrome://settings/privacy").startswith("Change system settings?")
     assert click("Details", window=CHROME, url="chrome://extensions/").startswith("Change system settings?")

@@ -52,6 +52,28 @@ $ask.Add_Click({
     Write-Log "answer $answer"
 })
 
+# A dialog without the standard dialog class, as many older programs have.
+$own = Add-Control Button own 'Clean up' 10 320 100 28
+$own.Add_Click({
+    $modal = New-Object System.Windows.Forms.Form
+    $modal.Text = 'Clean up'
+    $modal.SetBounds(200, 150, 300, 160)
+    $modal.StartPosition = 'Manual'
+    $label = New-Object System.Windows.Forms.Label
+    $label.Text = 'Erase the old files?'
+    $label.SetBounds(10, 10, 250, 24)
+    $ok = New-Object System.Windows.Forms.Button
+    $ok.Text = 'OK'
+    $ok.SetBounds(10, 60, 100, 28)
+    $ok.DialogResult = 'OK'
+    $note = New-Object System.Windows.Forms.TextBox
+    $note.AccessibleName = 'Note'
+    $note.SetBounds(120, 60, 100, 28)
+    $modal.Controls.AddRange(@($label, $ok, $note))
+    $modal.AcceptButton = $ok
+    Write-Log "own dialog $($modal.ShowDialog($form))"
+})
+
 $vanish = Add-Control Button vanish 'Vanish' 340 40 100 28
 $vanish.Add_Click({
     $vanish.Dispose()

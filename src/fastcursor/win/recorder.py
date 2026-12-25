@@ -356,7 +356,7 @@ class Recorder:
             self._emit(RecordedEvent("navigate", window=self._foreground(), url=url))
             return
         self._end_typing(focus)
-        self._emit(RecordedEvent("key", window=self._foreground(), keys=keys))
+        self._emit(RecordedEvent("key", focus, self._foreground(), keys=keys))  # focus tells whose window it is
 
     def _begin_typing(self, asked: float) -> None:
         if self._typing:

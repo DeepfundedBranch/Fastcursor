@@ -14,6 +14,8 @@ if sys.platform == "win32":
     import ctypes
     from ctypes import wintypes as w
 
+    from ..win.windows import claim_input
+
     GA_ROOT = 2
     GWL_EXSTYLE, GWLP_WNDPROC = -20, -4
     WM_MOUSEACTIVATE, MA_NOACTIVATE = 0x21, 3
@@ -32,14 +34,10 @@ if sys.platform == "win32":
         return function
 
     # Own WinDLL objects: the argtypes set here must not change those of other modules.
-    _user32, _kernel32 = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
-    _shcore, _dwmapi = ctypes.WinDLL("shcore"), ctypes.WinDLL("dwmapi")
+    _user32, _shcore, _dwmapi = ctypes.WinDLL("user32"), ctypes.WinDLL("shcore"), ctypes.WinDLL("dwmapi")
 
     _get_foreground = _bind(_user32, "GetForegroundWindow", w.HWND)
     _set_foreground = _bind(_user32, "SetForegroundWindow", w.BOOL, w.HWND)
-    _bring_to_top = _bind(_user32, "BringWindowToTop", w.BOOL, w.HWND)
-    _window_thread = _bind(_user32, "GetWindowThreadProcessId", w.DWORD, w.HWND, w.LPDWORD)
-    _attach_input = _bind(_user32, "AttachThreadInput", w.BOOL, w.DWORD, w.DWORD, w.BOOL)
     _ancestor = _bind(_user32, "GetAncestor", w.HWND, w.HWND, w.UINT)
     _get_long = _bind(_user32, "GetWindowLongPtrW", ctypes.c_ssize_t, w.HWND, ctypes.c_int)
     _set_long = _bind(_user32, "SetWindowLongPtrW", ctypes.c_ssize_t, w.HWND, ctypes.c_int, ctypes.c_ssize_t)
@@ -49,7 +47,6 @@ if sys.platform == "win32":
     _procs: list = []  # Windows calls these for as long as the windows exist
     _monitor_at = _bind(_user32, "MonitorFromPoint", w.HMONITOR, w.POINT, w.DWORD)
     _monitor_info = _bind(_user32, "GetMonitorInfoW", w.BOOL, w.HMONITOR, ctypes.POINTER(MONITORINFO))
-    _current_thread = _bind(_kernel32, "GetCurrentThreadId", w.DWORD)
     _monitor_dpi = _bind(
         _shcore, "GetDpiForMonitor", ctypes.c_long, w.HMONITOR, ctypes.c_int, w.LPUINT, w.LPUINT
     )  # fmt: skip
@@ -77,13 +74,8 @@ if sys.platform == "win32":
         front = foreground()
         if not hwnd or front == hwnd or _set_foreground(hwnd):
             return
-        # Windows refuses this when the user last worked in another program. Sharing the input state of
-        # that program for a moment lifts the refusal.
-        me, other = _current_thread(), _window_thread(front, None)
-        if other and other != me and _attach_input(me, other, True):
-            _bring_to_top(hwnd)
-            _set_foreground(hwnd)
-            _attach_input(me, other, False)
+        claim_input()  # Windows refuses this when the user last worked in another program
+        _set_foreground(hwnd)
 
     def never_activate(hwnd: int) -> None:
         """Clicks on the window work, but the keyboard stays with the program in front."""

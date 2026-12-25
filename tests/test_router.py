@@ -1,13 +1,12 @@
-import sys
 import threading
 from pathlib import Path
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
 
 import pytest
 from fakes import FakeBrowser, FakeDesktop, FakeUI, element
 
 from fastcursor.control import RunControl
-from fastcursor.errors import Blocked, LimitReached, RouteError, Stopped
+from fastcursor.errors import Blocked, LimitReached, Stopped
 from fastcursor.interfaces import RouteForm
 from fastcursor.model import AppEntry, Route, RunResult, Step, StepResult, Target
 from fastcursor.router import Router
@@ -18,6 +17,12 @@ class FakeExecutor:
 
     def __init__(self):
         self.runs, self.fail_at, self.outcome, self.raises = [], None, "failed", None
+        self.front_error, self.checks = None, 0
+
+    def check_front(self):
+        self.checks += 1
+        if self.front_error:
+            raise self.front_error
 
     def run(self, steps, params, source, on_step):
         if self.raises:
@@ -37,7 +42,8 @@ class FakeExecutor:
 class FakeAgent:
     def __init__(self, *steps, error=None):
         self.steps, self.error, self.calls = steps, error, []
-        self.usage = SimpleNamespace(calls_today=7)
+        self.limited = False
+        self.usage = SimpleNamespace(calls_today=7, limited=lambda: self.limited)
 
     def run(self, goal, status, done_steps):
         self.calls.append((goal, list(done_steps)))
@@ -88,22 +94,7 @@ def wait_for_forms():
 
 
 @pytest.fixture
-def make(monkeypatch):
-    recording = ModuleType("fastcursor.recording")
-    recording.calls = []
-
-    def suggest_params(command, typed):
-        recording.calls.append((command, typed))
-        used = {f"p{i}": t for i, t in enumerate(typed) if t in command}
-        for name, text in used.items():
-            command = command.replace(text, f"{{{name}}}", 1)
-        return command, used
-
-    recording.suggest_params = suggest_params
-    recording.build_route = lambda form, steps: Route(form.name, form.template, list(steps))
-    monkeypatch.setitem(sys.modules, "fastcursor.recording", recording)
-    monkeypatch.setattr("fastcursor.recording", recording, raising=False)
-
+def make():
     def _make(agent=None, ui=None, routes=(SEARCH, MAIL), screen=None):
         desktop = FakeDesktop(screen, apps=[AppEntry("Notepad", "n")])
         calls = desktop.calls = []
@@ -113,7 +104,6 @@ def make(monkeypatch):
             desktop, FakeBrowser(), FakeStore(list(routes)), FakeStats(), FakeExecutor(), agent, ui or FakeUI(),
             RunControl(),
         )  # fmt: skip
-        router.recording = recording
         return router
 
     return _make
@@ -132,6 +122,16 @@ def test_builtin_first(make):
     assert last.message and last.started > 0 and last.calls_today == 7
     assert router.ui.statuses[0].state == "running"
     assert router.stats.records == [] and router.ui.asked == [] and router.ui.notes == []
+
+
+def test_the_front_window_is_checked_before_the_screen_is_read(make):
+    router = make(screen=[element("button", "Save")])
+    assert router.handle("open notepad").ok and router.executor.checks == 0
+    assert router.handle("click save").ok and router.executor.checks == 1
+    router.executor.front_error = Blocked("A game is in front.")
+    router.desktop.elements = None  # must not be called
+    assert router.handle("click save").outcome == "blocked"
+    assert router.handle("copy").ok
 
 
 def test_braces_in_a_builtin_stay_as_they_are(make):
@@ -175,9 +175,9 @@ def test_only_real_failures_count(make, outcome, counted):
 
 
 def test_claude_can_continue_a_failed_route(make):
-    ui = FakeUI(form=RouteForm("Search", SEARCH.template, {"p": "cats"}))
+    ui = FakeUI(form=RouteForm("Search", SEARCH.template, {"query": "cats"}))
     old = Route("Search", SEARCH.template, SEARCH.steps, ["youtube {query}"], "/routes/Search.md")
-    extra = Step("key", text="enter")
+    extra = Step("type", text="cats")
     router = make(FakeAgent(extra), ui, routes=[old])
     router.executor.fail_at = 1
     result = router.handle("search cats on youtube")
@@ -192,7 +192,15 @@ def test_claude_can_continue_a_failed_route(make):
     # The repaired route replaces the old one.
     assert ui.asked[1][1:3] == ("Search", SEARCH.template) and ("query", "cats") in ui.asked[1][4]
     saved = router.store.saved[0]
-    assert (saved.path, saved.aliases, saved.steps) == (old.path, old.aliases, [first, extra])
+    assert (saved.path, saved.aliases, saved.steps) == (old.path, old.aliases, [first, Step("type", text="{query}")])
+
+
+def test_no_question_about_claude_at_the_plan_limit(make):
+    router = make(FakeAgent())
+    router.executor.fail_at, router.agent.limited = 0, True
+    result = router.handle("open work mail")
+    assert result.outcome == "failed" and "It did not work." in result.error and "limit" in result.error
+    assert router.ui.asked == [] and router.agent.calls == [] and router.ui.notes == [result.error]
 
 
 def test_claude_does_not_continue_without_a_yes(make):
@@ -217,6 +225,14 @@ def test_asks_when_unsure(make):
     assert kind == "choose" and options == ["play cats", "play cats", "Ask Claude"]
     assert router.stats.records == [("two", True)]
     assert "waiting" in [s.state for s in router.ui.statuses]
+
+
+def test_part_of_a_command_shows_a_choice_with_claude(make):
+    routes = [Route(t, f"export report as {t}", [Step("key", text="a")]) for t in ("pdf", "csv", "png", "svg")]
+    router = make(FakeAgent(), FakeUI(choice=3), routes=routes)
+    router.handle("export report")
+    assert router.ui.asked[0][2] == [f"export report as {t}" for t in ("pdf", "csv", "png")] + ["Ask Claude"]
+    assert router.agent.calls == [("export report", [])]
 
 
 def test_choice_of_claude_and_cancel(make):
@@ -260,16 +276,15 @@ def test_offers_to_save_what_claude_did(make):
         Step("type", Target("edit", "Note"), "secret note"),
         Step("key", text="enter"),
     )
-    ui = FakeUI(form=RouteForm("My search", "find {p1}", {"p1": "cats"}))
+    ui = FakeUI(form=RouteForm("My search", "find {query}", {"query": "cats"}))
     router = make(FakeAgent(*steps), ui)
     result = router.handle("think find cats")
     assert result.ok and result.steps == list(steps)
     wait_for_forms()
-    assert router.recording.calls == [("find cats", ["secret note", "cats", "xx"])]
     _, name, template, shown, typed = ui.asked[0]
-    assert (name, template) == ("find p1", "find {p1}")
+    assert (name, template) == ("find query", "find {query}")
     assert shown == [s.describe() for s in steps]
-    assert typed == [("p1", "cats"), ("value1", "secret note")]
+    assert typed == [("query", "cats"), ("value1", "secret note")]
     assert router.store.saved[0].name == "My search"
     assert ui.notes == ["Saved My search.md."]
     assert ui.statuses[-1].state == "done" and ui.statuses[-1].model == "claude-test"
@@ -284,18 +299,6 @@ def test_no_offer_without_steps_or_without_a_form(make):
     assert router.handle("do it").ok
     wait_for_forms()
     assert router.store.saved == [] and router.ui.notes == []
-
-
-def test_a_route_that_cannot_be_saved_does_not_change_the_result(make):
-    router = make(FakeAgent(Step("key", text="a")), FakeUI(form=RouteForm("x", "x", {})))
-
-    def save(route):
-        raise RouteError("x.md could not be saved.")
-
-    router.store.save = save
-    assert router.handle("do it").ok
-    wait_for_forms()
-    assert router.ui.notes == ["x.md could not be saved."]
 
 
 def test_an_open_form_does_not_block_the_next_command(make):

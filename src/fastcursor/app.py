@@ -67,9 +67,9 @@ class App:
         if backend:
             from .claude.agent import ClaudeAgent
 
-            agent = ClaudeAgent(backend, self.executor, self.ui, usage, desktop, browser)
+            agent = ClaudeAgent(backend, self.executor, self.ui, usage, desktop, browser, self.log)
         self.router = Router(desktop, browser, self.store, self.stats, self.executor, agent, self.ui, self.control)
-        self.guard = GameGuard(desktop, settings.games, self._game_found)
+        self.guard = GameGuard(desktop, settings.games, self._game_found, self.stop_recording)
         self._work: queue.SimpleQueue[str | None] = queue.SimpleQueue()
         self._busy = threading.Event()
         self._events: list[RecordedEvent] | None = None
@@ -103,6 +103,7 @@ class App:
         )
         if self.backend:
             self.backend.warm()
+        self._find_chrome()
         self.log.event("start")
         for file, problem in self.store.errors.items():
             self.ui.notify(f"{file}: {problem}", error=True)
@@ -146,7 +147,17 @@ class App:
             return
         if self.backend:
             self.backend.warm()  # does nothing when a session is ready
+        self._find_chrome()
         self.ui.show_box()
+
+    def _find_chrome(self) -> None:
+        """The dedicated Chrome stays open when fastcursor ends. Without a connection it is a window like any other."""
+        if not self.browser.running():
+            threading.Thread(target=self._connect_chrome, name="find-chrome", daemon=True).start()
+
+    def _connect_chrome(self) -> None:
+        with contextlib.suppress(FastcursorError):  # a command that needs Chrome tells what is wrong
+            self.browser.connect_running()
 
     def suggest(self, text: str) -> list[str]:
         return self.router.suggest(text)
@@ -211,7 +222,13 @@ class App:
         self.ui.set_recording(False, None)
         self.ui.status(Status(state="idle"))
         # The save form blocks, and this can be the hotkey or the interface thread.
-        threading.Thread(target=self._save_recording, args=(events,), name="save-recording", daemon=True).start()
+        threading.Thread(target=self._save_later, args=(events,), name="save-recording", daemon=True).start()
+
+    def _save_later(self, events: list[RecordedEvent]) -> None:
+        while self.desktop.fullscreen_game():  # it ended the recording, and no form may open over it
+            if self._closed.wait(1):
+                return
+        self._save_recording(events)
 
     def _save_recording(self, events: list[RecordedEvent]) -> None:
         # The recorder sees our own hotkeys too. A route that ends with Stop would stop itself.
@@ -226,17 +243,7 @@ class App:
             self.ui.notify("Nothing was recorded.")
             return
         typed = [("text" if i == 0 else f"text{i + 1}", text) for i, text in enumerate(draft.typed)]
-        steps = [s.describe() for s in draft.steps]
-        name = template = ""
-        while form := self.ui.edit_route(name, template, steps, typed):
-            try:
-                path = self.store.save(recording.build_route(form, draft.steps))
-            except (FastcursorError, OSError) as e:
-                self.ui.notify(str(e), error=True)  # and show the form again, so that the recording is not lost
-                name, template = form.name, form.template
-            else:
-                self.ui.notify(f"Saved {path.name}.")
-                return
+        self.router.saver.save(draft.steps, "", "", typed)
 
 
 def build(settings: Settings) -> App:

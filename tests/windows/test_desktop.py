@@ -173,6 +173,20 @@ def test_a_command_never_starts_in_our_own_window(desktop, notepad):
         winapi.DestroyWindow(own)
 
 
+def test_our_own_panel_makes_room_for_a_click(desktop, notepad):
+    x, y = desktop.foreground().rect.center
+    top, visible = 0x08000008, 0x90000000  # WS_EX_TOPMOST | WS_EX_NOACTIVATE, WS_POPUP | WS_VISIBLE
+    own = winapi.CreateWindowExW(top, "Button", "panel", visible, x - 50, y - 30, 100, 60, None, None, None, None)
+    try:
+        assert desktop.activate(notepad.window) and windows.root_at(x, y) == own
+        assert desktop.click_point((0.5, 0.5)) == "send_input"
+        assert not windows.rect(own).contains(x, y)
+        assert (windows.rect(own).width, windows.rect(own).height) == (100, 60)
+        assert desktop.foreground().handle == notepad.window.handle
+    finally:
+        winapi.DestroyWindow(own)
+
+
 def test_window_commands(desktop, notepad):
     before = desktop.foreground().rect
     assert desktop.window_command(notepad.window, "maximize")
@@ -206,6 +220,7 @@ def test_start_a_program(desktop, show):
     apps = desktop.apps()
     show(f"{len(apps)} programs, waited {time.perf_counter() - start:.1f} s: {', '.join(a.name for a in apps[:15])}")
     assert all(a.name and a.launch_id for a in apps)
+    assert {a.name for a in desktop.apps(reload=True)} == {a.name for a in apps}
     [notepad] = [a for a in apps if a.name == "Notepad"]
     old = {w.handle for w in desktop.windows()}
     desktop.launch(notepad)

@@ -53,6 +53,31 @@ def test_a_failed_read_does_not_end_the_guard(monkeypatch):
     wait_for(lambda: found)
 
 
+def test_a_full_screen_game_is_reported_once_each_time(monkeypatch):
+    monkeypatch.setattr(guard, "GAME_CHECK_S", 0.005)
+    desktop, found, seen = FakeDesktop(), [], []
+
+    def on_fullscreen():
+        seen.append(1)
+        if len(seen) == 1:
+            raise OSError("not stopped")  # then the next check tries again
+
+    games = GameGuard(desktop, GAMES, found.append, on_fullscreen)
+    games.start()
+    time.sleep(0.03)
+    assert seen == []
+    desktop.d3d_fullscreen = True
+    wait_for(lambda: len(seen) == 2)
+    time.sleep(0.03)
+    assert len(seen) == 2
+    desktop.d3d_fullscreen = False
+    time.sleep(0.03)
+    desktop.d3d_fullscreen = True
+    wait_for(lambda: len(seen) == 3)
+    desktop.processes.add("cs2.exe")  # the guard still works
+    wait_for(lambda: found == ["cs2.exe"])
+
+
 def test_stop_is_quick_and_works_before_start_and_from_the_callback():
     desktop = FakeDesktop()
     games = GameGuard(desktop, GAMES, print)

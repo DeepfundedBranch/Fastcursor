@@ -20,7 +20,7 @@ from functools import reduce
 from typing import Any
 
 from .. import locate
-from ..errors import ActionFailed, TargetNotFound
+from ..errors import ActionFailed, NotAnswering, TargetNotFound
 from ..model import Element, Rect, Target, WindowInfo
 from . import windows
 
@@ -60,7 +60,7 @@ _SAME_LINE = 10  # pixels
 _RECT, _PID, _TYPE, _NAME, _FOCUSED, _FOCUSABLE, _ENABLED, _ID = 30001, 30002, 30003, 30005, 30008, 30009, 30010, 30011
 _CONTROL, _PASSWORD, _HWND, _OFFSCREEN = 30016, 30019, 30020, 30022
 _CAN_INVOKE, _VALUE, _READ_ONLY, _SCROLLS_X, _SCROLLS_Y, _EXPANDED = 30031, 30045, 30046, 30057, 30058, 30070
-_STATE, _DEFAULT_ACTION, _IS_DIALOG = 30096, 30100, 30174
+_FRAMEWORK, _STATE, _DEFAULT_ACTION, _IS_DIALOG = 30024, 30096, 30100, 30174
 _READ_FAST = (_RECT, _PID, _TYPE, _NAME, _FOCUSED, _ENABLED, _ID, _PASSWORD, _HWND, _OFFSCREEN, _IS_DIALOG)
 _READ = (*_READ_FAST, _VALUE)  # the value can be a whole document
 
@@ -76,7 +76,7 @@ _LINES_PER_NOTCH = 3
 _STATE_DEFAULT = 0x100
 
 # Errors
-_NOT_ENABLED, _NOT_AVAILABLE, _TIMEOUT = 0x80040200, 0x80040201, 0x80131505
+_FAIL, _NOT_ENABLED, _NOT_AVAILABLE, _TIMEOUT = 0x80004005, 0x80040200, 0x80040201, 0x80131505
 _GONE = {_NOT_AVAILABLE, 0x800706BA, 0x800706BE, 0x80010007, 0x80010012, 0x80010108}  # or its program ended
 _UNSUPPORTED = {0x80040204, 0x80131509, 0x80004001}  # not supported, invalid operation, not implemented
 
@@ -200,8 +200,11 @@ def _code(error: COMError) -> int:
 
 
 @contextmanager
-def _readable(what: str) -> Iterator[None]:
-    """Turns COM errors into messages for the user."""
+def _readable(what: str, acts: bool = False) -> Iterator[None]:
+    """Turns COM errors into messages for the user.
+
+    A read can simply be tried again. An action that failed cannot (`acts`): it may have worked all the same.
+    """
     try:
         yield
     except COMError as e:
@@ -210,8 +213,8 @@ def _readable(what: str) -> Iterator[None]:
             raise TargetNotFound(f"{what} is no longer on the screen.") from e
         if code == _NOT_ENABLED:
             raise ActionFailed(f"{what} is disabled.") from e
-        if code == _TIMEOUT:
-            raise ActionFailed(f"{what} does not answer.") from e
+        if code == _TIMEOUT or (code == _FAIL and not acts):
+            raise (ActionFailed if acts else NotAnswering)(f"{what} does not answer.") from e
         raise ActionFailed(f"{what} does not work: Windows error 0x{code:08X}.") from e
 
 
@@ -230,7 +233,7 @@ class Uia:
         self._focus_cache = self._cache_request(_READ_FAST)
         self._dialog_cache = self._cache_request((*_READ, _STATE))
         self._click_cache = self._cache_request(
-            (_ENABLED, _HWND, _READ_ONLY, _EXPANDED, _DEFAULT_ACTION), (*_CLICK_PATTERNS, "Value")
+            (_ENABLED, _HWND, _READ_ONLY, _EXPANDED, _DEFAULT_ACTION, _FRAMEWORK), (*_CLICK_PATTERNS, "Value")
         )
         self._visible = self._all(self._is(_CONTROL, True), self._is(_OFFSCREEN, False))
         actionable = self._any(
@@ -340,8 +343,9 @@ class Uia:
     def in_dialog(self, element: Element, window: WindowInfo, is_dialog: bool) -> Element | None:
         """Fill in `dialog` and `submits`, which the safety rules ask about. None when the element is gone."""
         try:
-            root = None if is_dialog else self._dialogs.NormalizeElementBuildCache(element.handle, self._dialog_cache)
-            if is_dialog or (root and root.GetCachedPropertyValue(_IS_DIALOG)):  # else no dialog is around it
+            # Not NormalizeElement: that is an error when there is no dialog around the element.
+            root = None if is_dialog else self._dialogs.GetParentElementBuildCache(element.handle, self._dialog_cache)
+            if is_dialog or root:
                 tell([element], *self._describe(window, root))
         except COMError as e:
             if _code(e) in _GONE:
@@ -365,8 +369,10 @@ class Uia:
         """The element with the keyboard focus. Every key press asks for it, so it has long text only with `text`."""
         try:
             pointer = self._api.GetFocusedElementBuildCache(self._focus_cache)
-        except COMError:  # nothing has the focus, or it is moving right now
-            return None
+        except COMError as e:
+            if _code(e) == _TIMEOUT:  # not the same as "nothing": the safety rules must know where a key goes
+                raise NotAnswering(f'The window "{window.title}" does not answer.') from e
+            return None  # nothing has the focus, or it is moving right now
         if not pointer or pointer.CachedProcessId == os.getpid():
             return None
         element = self._element(pointer, window.title, window.app, with_value=False)
@@ -462,7 +468,7 @@ class Uia:
 
     def click(self, element: Element) -> str | None:
         """A left click without the mouse. None when the element offers nothing that fits."""
-        with _readable(label(element)):
+        with _readable(label(element), acts=True):
             pointer = element.handle.BuildUpdatedCache(self._click_cache)
             if not pointer.CachedIsEnabled:
                 raise ActionFailed(f"{label(element)} is disabled.")
@@ -517,10 +523,13 @@ class Uia:
 
     def set_value(self, element: Element, text: str) -> bool:
         """Replace the whole text in one call. False when the field cannot do that or did not take it."""
-        with _readable(label(element)):
+        with _readable(label(element), acts=True):
             pointer = element.handle.BuildUpdatedCache(self._click_cache)
             pattern = self._pattern(pointer.GetCachedPattern, "Value")
             if not pattern or pointer.GetCachedPropertyValue(_READ_ONLY):
+                return False
+            # A web page shows the text but gets no input event, so the editor of Discord would send nothing.
+            if pointer.GetCachedPropertyValue(_FRAMEWORK) == "Chrome":
                 return False
             # It clears the "changed" mark of a classic editor, and Notepad would then close without saving.
             if windows.is_multiline_edit(pointer.CachedNativeWindowHandle or 0):
@@ -548,15 +557,24 @@ class Uia:
     def _has_focus(self, pointer: Any) -> bool:
         """True when the element, or something inside it, has the keyboard focus. A combo box gives it to its field."""
         try:
-            node = self._api.GetFocusedElement()
-            for _ in range(4):
-                if not node:
-                    break
-                if self._api.CompareElements(node, pointer):
-                    return True
-                node = self._walker.GetParentElement(node)
+            return self._is_inside(self._api.GetFocusedElement(), pointer, 4)
         except COMError:  # the focus is moving right now
-            pass
+            return False
+
+    def is_at(self, element: Element, x: int, y: int) -> bool:
+        """True when a screen pixel shows the element or something inside it."""
+        try:
+            return self._is_inside(self._api.ElementFromPoint(wintypes.POINT(x, y)), element.handle, 10)
+        except COMError:
+            return False
+
+    def _is_inside(self, node: Any, pointer: Any, levels: int) -> bool:
+        for _ in range(levels):
+            if not node:
+                break
+            if self._api.CompareElements(node, pointer):
+                return True
+            node = self._walker.GetParentElement(node)
         return False
 
     def clickable_point(self, element: Element) -> tuple[int, int]:
@@ -573,7 +591,7 @@ class Uia:
         prop = _SCROLLS_Y if direction in ("up", "down") else _SCROLLS_X
         step = _SMALL_FORWARD if direction in ("down", "right") else _SMALL_BACK
         amounts = (_NO_SCROLL, step) if prop == _SCROLLS_Y else (step, _NO_SCROLL)
-        with _readable("The window"):
+        with _readable("The window", acts=True):
             pointer = self._scroll_area(prop, element, hwnd)
             pattern = pointer and self._pattern(pointer.GetCurrentPattern, "Scroll")
             if not pattern:

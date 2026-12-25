@@ -21,6 +21,10 @@ class ActionFailed(FastcursorError):
     """The target exists, but the action did not work."""
 
 
+class NotAnswering(ActionFailed):
+    """A program is busy right now. The same try can work a moment later."""
+
+
 class Blocked(FastcursorError):
     """A safety rule forbids the action. Never retried, never sent to Claude."""
 

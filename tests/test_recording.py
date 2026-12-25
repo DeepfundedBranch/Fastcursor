@@ -23,8 +23,12 @@ def text(before, after, e=SEARCH):
     return RecordedEvent("text", e, before=before, after=after)
 
 
-def key(keys):
-    return RecordedEvent("key", keys=keys)
+def key(keys, w=None):
+    return RecordedEvent("key", window=w, keys=keys)
+
+
+def scroll(direction, amount, e=None, w=None):
+    return RecordedEvent("scroll", e, w, direction=direction, amount=amount)
 
 
 def window(w):
@@ -97,9 +101,6 @@ def test_a_field_without_a_name_is_found_by_its_point():
 
 
 def test_scrolling_is_merged():
-    def scroll(direction, amount):
-        return RecordedEvent("scroll", direction=direction, amount=amount)
-
     result = steps(scroll("down", 2), scroll("down", 3), scroll("up", 1), key("a"), scroll("up", 90), scroll("up", 30))
     assert [(s.text, s.amount) for s in result] == [("down", 5), ("up", 1), ("a", 1), ("up", 100), ("up", 20)]
 
@@ -116,9 +117,84 @@ def test_windows():
     assert steps(text("", "alt+tab"), window(CHROME_WINDOW))[1:] == [switch]
 
 
+def short(*events):
+    return [(s.action, s.text) for s in steps(*events)]
+
+
+def test_keys_and_scrolls_name_their_window():
+    new, down = ("key", "ctrl+n"), ("scroll", "down")
+    to_notepad, to_chrome = ("switch_window", "Notepad"), ("switch_window", "Google Chrome")
+    assert short(key("ctrl+n", NOTEPAD), scroll("down", 3, w=NOTEPAD)) == [to_notepad, new, down]
+    assert short(scroll("down", 3, w=NOTEPAD), key("ctrl+n", NOTEPAD)) == [to_notepad, down, new]
+    assert short(scroll("down", 1, w=NOTEPAD), scroll("down", 1, w=CHROME_WINDOW), key("ctrl+n", NOTEPAD)) == [
+        to_notepad, down, to_chrome, down, to_notepad, new,
+    ]  # fmt: skip
+    assert short(window(NOTEPAD), key("ctrl+n", NOTEPAD)) == [to_notepad, new]
+    assert short(click(window=NOTEPAD), key("ctrl+n", NOTEPAD)) == [("click", ""), new]
+    assert short(click(window=NOTEPAD), key("ctrl+n", CHROME_WINDOW)) == [("click", ""), to_chrome, new]
+    # The dialog that a click or key opened is in front already, and Alt+Tab would not show it.
+    dialog = WindowInfo(9, "Save As", "notepad.exe")
+    assert short(key("ctrl+s", NOTEPAD), window(dialog), key("enter", dialog)) == [
+        to_notepad, ("key", "ctrl+s"), ("key", "enter"),
+    ]  # fmt: skip
+
+
+def test_steps_that_were_dropped_bring_no_window_to_the_front():
+    secret = click(SECRET, window=NOTEPAD)
+    assert short(secret, key("enter", NOTEPAD)) == [("switch_window", "Notepad"), ("key", "enter")]
+    assert short(secret, window(CHROME_WINDOW)) == [("switch_window", "Google Chrome")]
+    unread = RecordedEvent("text", SEARCH, NOTEPAD)
+    assert short(unread, key("enter", NOTEPAD)) == [("switch_window", "Notepad"), ("key", "enter")]
+
+
+def test_keys_for_windows_itself_need_no_window():
+    start = WindowInfo(8, "Search", "searchhost.exe")
+    assert short(key("win", NOTEPAD), window(start), key("enter", start)) == [("key", "win"), ("key", "enter")]
+    assert short(key("volumeup", NOTEPAD), key("ctrl+n", NOTEPAD)) == [
+        ("key", "volumeup"), ("switch_window", "Notepad"), ("key", "ctrl+n"),
+    ]  # fmt: skip
+    for own in ("win+left", "alt+f4", "esc"):
+        assert short(key(own, NOTEPAD)) == [("switch_window", "Notepad"), ("key", own)]
+
+
+def test_the_window_after_a_closed_one_or_alt_tab_is_not_taken_for_granted():
+    switch = ("switch_window", "Google Chrome")
+    closed = short(key("alt+f4", NOTEPAD), window(CHROME_WINDOW), key("ctrl+n", CHROME_WINDOW))
+    assert closed[2:] == [switch, ("key", "ctrl+n")]
+    back = short(click(window=NOTEPAD), key("alt+tab", NOTEPAD), key("ctrl+n", NOTEPAD))
+    assert back[2:] == [("switch_window", "Notepad"), ("key", "ctrl+n")]
+    assert short(click(window=NOTEPAD), key("alt+tab", NOTEPAD), window(CHROME_WINDOW), key("a", CHROME_WINDOW)) == [
+        ("click", ""), switch, ("key", "a"),
+    ]  # fmt: skip
+
+
+def test_a_scroll_keeps_its_target():
+    channels = element("list", "Channels", automation_id="chan", window="Discord", app="discord.exe")
+    discord = WindowInfo(4, "Discord", "discord.exe")
+    target = Target("list", "Channels", "chan", "Discord", "discord.exe")
+    assert steps(scroll("down", 2, channels, discord), scroll("down", 1, channels, discord)) == [
+        Step("scroll", target, "down", 3)
+    ]
+    assert short(scroll("down", 2, channels, discord), scroll("down", 1, SAVE, NOTEPAD)) == [("scroll", "down")] * 2
+    unnamed = element("pane", "")
+    assert steps(scroll("down", 2, unnamed, NOTEPAD)) == [
+        Step("switch_window", text="Notepad"), Step("scroll", text="down", amount=2),
+    ]  # fmt: skip
+
+
+def test_a_page_of_our_chrome_is_named_by_its_surface():
+    page = element("generic", "", surface=CHROME)
+    assert steps(scroll("down", 2, page, CHROME_WINDOW), scroll("down", 1, page, CHROME_WINDOW)) == [
+        Step("scroll", text="down", amount=3, surface=CHROME)
+    ]
+    assert steps(RecordedEvent("key", page, CHROME_WINDOW, keys="space")) == [Step("key", text="space", surface=CHROME)]
+
+
 def test_navigation():
     events = [RecordedEvent("navigate", url=u) for u in ("https://a.b/c", "chrome://newtab/", "about:blank")]
     assert steps(*events) == [Step("navigate", text="https://a.b/c")]
+    typed = RecordedEvent("navigate", window=CHROME_WINDOW, url="https://a.b/c")
+    assert steps(key("ctrl+l", CHROME_WINDOW), typed) == [Step("navigate", text="https://a.b/c")]
 
 
 @pytest.mark.parametrize("opened", [key("ctrl+l"), click(element("edit", "Address and search bar", app="chrome.exe"))])

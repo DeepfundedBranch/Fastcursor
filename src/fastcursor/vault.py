@@ -35,7 +35,7 @@ _SURFACES = (WINDOWS, CHROME)
 _OPTIONS = {  # keys that an action can have next to its own
     "click": ("button", "amount"),
     "type": ("into", "replace", "in"),
-    "key": ("into", "in"),
+    "key": ("in",),
     "scroll": ("amount", "into", "in"),
 }
 _ON_TARGET = ("click", "wait_for")  # actions with a target instead of a text
@@ -201,6 +201,8 @@ def _read_step(data: Any) -> Step:
         raise ValueError(f"a step needs exactly one action: {', '.join(ACTIONS)}")
     action = found[0]
     options = _OPTIONS.get(action, ())
+    if action == "key" and "into" in data:
+        raise ValueError('key cannot have "into": keys go to the field that has the focus. Add a click step before it')
     if unknown := data.keys() - {action, *options}:
         known = f"It can have {', '.join(options)}" if options else "It can have no other keys"
         raise ValueError(f"{action} does not know the key {min(unknown)!r}. {known}")

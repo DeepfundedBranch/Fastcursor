@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import logging
+import os
 import sys
 import traceback
 
@@ -58,7 +60,14 @@ def _run(settings: Settings) -> int:
         app.run()
     finally:
         lock.release()
+    _end_now()
     return 0
+
+
+def _end_now() -> None:
+    """Python would first wait for calls that hang in other programs, up to 30 s, perhaps next to a game."""
+    logging.shutdown()
+    os._exit(0)
 
 
 def _show_error(text: str) -> None:

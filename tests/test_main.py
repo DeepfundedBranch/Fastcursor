@@ -44,14 +44,26 @@ def start(monkeypatch):
     def _start(problem=None):
         fake = FakeApp(problem)
         monkeypatch.setattr(app, "build", lambda settings: fake)
+        monkeypatch.setattr(cli, "_end_now", lambda: fake.calls.append("end"))
         return cli.main([]), fake.calls
 
     return _start
 
 
 def test_run_and_end(start, data):
-    assert start() == (0, ["start", "run"])
+    assert start() == (0, ["start", "run", "end"])
     SingleInstance(data / cli.LOCK_FILE).release()  # free again
+
+
+def test_a_hanging_thread_does_not_hold_the_process():
+    code = """
+import time
+from concurrent.futures import ThreadPoolExecutor
+from fastcursor.__main__ import _end_now
+ThreadPoolExecutor(1).submit(time.sleep, 20)
+_end_now()
+"""
+    assert subprocess.run([sys.executable, "-c", code], timeout=10).returncode == 0
 
 
 def test_a_failed_start_ends_cleanly(start, data, capsys):

@@ -22,6 +22,7 @@ _ARTICLES = {"the", "a", "an", "my", "me", "please"}
 # These carry little meaning next to a parameter: "search cats youtube". Elsewhere they do: "turn on lights".
 _LINKS = {"on", "in", "at", "for", "of"}
 _IGNORED = _ARTICLES | {"", "can", "could", "you"}
+_SEARCH = {"search", "find", "look"}  # "search for cats" is a search for "cats"
 # Pairs of usual words with one letter more, or two that changed places. They are never typos of each other.
 _REAL_WORDS = frozenset(
     "reply replay contact contract reverse reserve create crate convert covert share shear send spend chose choose "
@@ -38,6 +39,7 @@ _MARGIN = 8  # points between a sure fuzzy match and the next route
 _CLOSE_ROUTE = 65  # a lower score is not worth a question
 _CLOSE_RANGE = 20
 _ALIGN_LIMIT = 12  # routes that get the slow, full comparison
+_PARTS_LIMIT = 50  # the same, when only a part of the command or of the route fits
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,7 +75,8 @@ class _Literal:
 class _Hit:
     match: RouteMatch
     exact: bool
-    near: bool  # has every word and value, but perhaps with other spelling or order: a reason to ask
+    clean: bool  # has every value, and no word is left over
+    near: bool  # and it has every word of the template, but perhaps with other spelling or order: a reason to ask
     good: bool  # may be a sure match
     used: frozenset[int]  # the command words that the template explains
 
@@ -198,7 +201,41 @@ def match(command: str, routes: Sequence[Route], stats: Stats) -> Matches:
     candidates.sort(key=lambda c: c[:2], reverse=True)
 
     hits = [_exact(r, t, text) or _fuzzy(r, t, text) for _, _, r, t in candidates[:_ALIGN_LIMIT]]
-    return _decide([h for h in hits if h], stats)
+    found = _decide([h for h in hits if h], stats)
+    if found.sure or any(m.complete for m in found.maybe):
+        return found
+    return Matches(None, _parts(text, routes, stats) or found.maybe)
+
+
+def _parts(command: _Command, routes: Sequence[Route], stats: Stats) -> list[RouteMatch]:
+    """Routes to ask about when the command is only a part: "export report", or "youtube lofi" for a search there."""
+    words = {i for i, w in enumerate(command.words) if w not in _IGNORED | _LINKS}
+    if not words:
+        return []
+    candidates = []
+    for route in routes:
+        for template in map(_template, route.templates):
+            needed = [set(command.places(p.text)) for _, p in template.literals if not p.optional]
+            matched = [places for places in needed if places]
+            enough = 2 * len(matched) >= len(needed) if route.params else words <= set().union(*matched)
+            if matched and enough and min(words) in set().union(*matched):
+                history = stats.rate(route.name), stats.runs(route.name)
+                candidates.append((*history, len(matched) / len(needed), route, template))
+    candidates.sort(key=lambda c: c[:3], reverse=True)
+    found: dict[int, RouteMatch] = {}
+    for *_, route, template in candidates[:_PARTS_LIMIT]:
+        hit = _fuzzy(route, template, command)
+        if hit and hit.clean and not _says_more(template, command, hit):
+            found.setdefault(id(route), hit.match)
+            if len(found) == 3:
+                break
+    return list(found.values())
+
+
+def _says_more(template: _Template, command: _Command, hit: _Hit) -> bool:
+    """True for "search cats on bing" next to "search {query} on youtube", and for two commands in one."""
+    small = {p.text for _, p in template.literals if p.optional and p.text in _LINKS}
+    return any(w in small | {"and", "then"} for i, w in enumerate(command.words) if i not in hit.used)
 
 
 def _decide(hits: list[_Hit], stats: Stats) -> Matches:
@@ -230,8 +267,16 @@ def _exact(route: Route, template: _Template, command: _Command) -> _Hit | None:
         return None
     values = [m.span(name) for name in m.groupdict()]
     used = (i for i, (at, _) in enumerate(command.spans) if not any(a <= at < b for a, b in values))
-    found = RouteMatch(route, m.groupdict(), 100)
-    return _Hit(found, True, found.complete, found.complete, frozenset(used))
+    found = RouteMatch(route, _without_for(template, m.groupdict()), 100)
+    return _Hit(found, True, found.complete, found.complete, found.complete, frozenset(used))
+
+
+def _without_for(template: _Template, params: dict[str, str]) -> dict[str, str]:
+    """The template "search {query}" gets "cats" from "search for cats"."""
+    for before, part in pairwise(template.parts):
+        if isinstance(part, str) and isinstance(before, _Literal) and before.text in _SEARCH and part in params:
+            params[part] = re.sub(r"^for\s+(?=\S)", "", params[part], flags=re.IGNORECASE)
+    return params
 
 
 def _fuzzy(route: Route, template: _Template, command: _Command) -> _Hit | None:
@@ -253,12 +298,13 @@ def _fuzzy(route: Route, template: _Template, command: _Command) -> _Hit | None:
     left = sum(command.words[i] not in _IGNORED for run in extra for i in run)
     cover = sum(s * (_SMALL_WEIGHT if template.parts[i].optional else 1) for i, s in similar.items())
     score = 100 * cover / (template.total + left) - 5 * bool(moved)
-    found = RouteMatch(route, params, min(score, 99.0))
-    near = not left and found.complete and all(p.optional or i in place for i, p in template.literals)
+    found = RouteMatch(route, _without_for(template, params), min(score, 99.0))
+    clean = not left and found.complete
+    near = clean and all(p.optional or i in place for i, p in template.literals)
     # One part can stand somewhere else: "on youtube search cats". But "from b to a" is not "from a to b".
     order = moved < 2 and not _swapped(template, place)
     good = near and order and all(command.is_typo(template.parts[i].text, at) for i, at in place.items())
-    return _Hit(found, False, near, good, frozenset(place.values()))
+    return _Hit(found, False, clean, near, good, frozenset(place.values()))
 
 
 def _swapped(template: _Template, place: dict[int, int]) -> bool:

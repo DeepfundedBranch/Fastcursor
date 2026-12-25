@@ -586,6 +586,23 @@ def test_the_form_makes_parameters(run):
     run(body)
 
 
+def test_the_question_of_the_save_form_opens_after_stop_and_stays(run):
+    def body(rig):
+        rig.control.stop()  # the last command was stopped, and no new one started
+        answer = []
+        ask = lambda: answer.append(rig.ui.confirm("Replace it?", saving=True))  # noqa: E731
+        threading.Thread(target=ask, daemon=True).start()
+        wait_for(lambda: rig.form.visible)
+        rig.ready(rig.form)
+        time.sleep(0.2)
+        assert rig.form.visible and not answer
+        rig.key(rig.form, "y")
+        wait_for(lambda: answer)
+        assert answer == [True]
+
+    run(body)
+
+
 def test_the_next_command_and_its_stop_leave_the_form_alone(run):
     def body(rig):
         rig.control.stop()  # the Stop key also ends a recording, which opens the form
@@ -616,6 +633,74 @@ def test_the_form_starts_with_the_parameters_of_the_template(run):
     run(body)
 
 
+def test_the_form_proposes_typed_text_when_the_user_leaves_the_command(run):
+    def body(rig):
+        answer, question = form(rig, "", [("text", "cats"), ("text2", "cats and dogs"), ("text3", "tube")])
+        rig.type(rig.form, "search Cats and dogs on youtube")
+        assert rig.tk(lambda: question.template) == "search Cats and dogs on youtube"  # not while typing
+        rig.tk(question._name.focus_set)
+        assert rig.tk(lambda: question.template) == "search {text2} on youtube"
+        assert [t.used for t in question._typed] == [False, True, False]
+        assert any("{text2}. Save, or clear" in t.replace("\n", " ") for t in rig.texts(rig.form))
+        rig.click(rig.form, "Save")
+        wait_for(lambda: answer)
+        assert answer[0].params == {"text2": "cats and dogs"}
+
+    run(body)
+
+
+def test_the_first_save_shows_the_proposal_and_unticking_wins(run):
+    def body(rig):
+        answer, question = form(rig, "", [("text", "cats")])
+        edit(rig, question._template, "search Cats on youtube")
+        rig.key(rig.form, "Return")
+        assert rig.tk(lambda: question.template) == "search {text} on youtube" and not answer
+        rig.tk(question._typed[0]._toggle)
+        assert rig.tk(lambda: question.template) == "search Cats on youtube"
+        rig.tk(question._name.focus_set)
+        rig.key(rig.form, "Return")
+        wait_for(lambda: answer)
+        assert (answer[0].template, answer[0].params) == ("search Cats on youtube", {})
+
+    run(body)
+
+
+def test_a_name_in_braces_ticks_its_text(run):
+    def body(rig):
+        answer, question = form(rig, "", [("text", "cats"), ("text2", "dogs")])
+        edit(rig, question._template, "search {text} on youtube")
+        assert [t.used for t in question._typed] == [True, False]
+        edit(rig, question._template, "search cats on youtube")  # a change of mind: proposed again
+        rig.key(rig.form, "Return")
+        assert rig.tk(lambda: question.template) == "search {text} on youtube" and not answer
+        rig.key(rig.form, "Return")
+        wait_for(lambda: answer)
+        assert answer[0].params == {"text": "cats"}
+
+    run(body)
+
+
+def test_the_form_does_not_propose_a_command_without_a_word(run):
+    def body(rig):
+        answer, question = form(rig, "", [("text", " cats")])
+        edit(rig, question._template, "cats")
+        rig.key(rig.form, "Return")
+        wait_for(lambda: answer)
+        assert (answer[0].template, answer[0].params) == ("cats", {})
+
+    run(body)
+
+
+def test_looking_at_another_window_changes_nothing_in_the_form(run):
+    def body(rig):
+        _, question = form(rig, "", [("text", "cats")])
+        edit(rig, question._template, "search cats")
+        rig.ask(rig.ui.confirm, "Sure?")  # takes the keyboard
+        assert rig.tk(lambda: question.template) == "search cats"
+
+    run(body)
+
+
 def test_the_form_explains_what_is_wrong_and_does_not_save(run):
     def body(rig):
         answer, question = form(rig, "find something")
@@ -627,7 +712,7 @@ def test_the_form_explains_what_is_wrong_and_does_not_save(run):
             return rig.tk(lambda: question._problem["text"].replace("\n", " "))
 
         rig.tk(query._toggle)
-        assert problem() == 'Write {query} in the command, at the place of "cats".'
+        assert problem() == 'Write {query} in the command, at the place of "cats", or clear its check mark.'
         edit(rig, query._entry, "My query")
         assert "is not a parameter name" in problem()
         edit(rig, query._entry, "query")

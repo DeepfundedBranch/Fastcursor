@@ -5,16 +5,16 @@ from __future__ import annotations
 import re
 import threading
 import time
-from dataclasses import replace
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qsl, urlsplit
 
-from . import commands, matching
+from . import commands, matching, recording
 from .control import RunControl
 from .errors import Blocked, ClaudeUnavailable, Declined, FastcursorError, Stopped
 from .interfaces import UI, Browser, Desktop
 from .matching import RouteMatch
-from .model import AppEntry, RunResult, Status, Step, fill, params_in
+from .model import RunResult, Status, Step, fill, params_in
+from .saving import AppsOnly, RouteSaver
 
 if TYPE_CHECKING:
     from .claude.agent import ClaudeAgent
@@ -24,22 +24,6 @@ if TYPE_CHECKING:
 
 _THINK = re.compile(r"\s*think\b[\s:,.-]*", re.IGNORECASE)
 _STATES = {"done": "done", "stopped": "stopped", "declined": "stopped"}  # every other outcome is a failure
-
-
-class _AppsOnly:
-    """The desktop for suggestions: knows the installed apps and never looks at the screen."""
-
-    def __init__(self, desktop: Desktop):
-        self._desktop = desktop
-
-    def apps(self) -> list[AppEntry]:
-        return self._desktop.apps()
-
-    def windows(self) -> list:
-        return []
-
-    def elements(self) -> list:
-        return []
 
 
 class Router:
@@ -56,9 +40,9 @@ class Router:
     ):
         self.desktop, self.browser, self.store, self.stats = desktop, browser, store, stats
         self.executor, self.agent, self.ui, self.control = executor, agent, ui, control
+        self.saver = RouteSaver(ui, store, desktop)
         self._status = Status()
         self._offer: tuple[list[Step], RouteMatch | None] | None = None  # what to save after this command
-        self._form = threading.Lock()  # held while a save form is open
 
     def handle(self, command: str) -> RunResult:
         """Run one command. Everything that goes wrong on purpose is in the result and on the screen."""
@@ -90,7 +74,7 @@ class Router:
         if not text:
             return []
         labels = []
-        direct = commands.parse(text, _AppsOnly(self.desktop))
+        direct = commands.parse(text, AppsOnly(self.desktop))
         if direct and direct.steps[0].action != "type":
             labels.append(direct.label)
         routes = self.store.routes
@@ -108,7 +92,7 @@ class Router:
         if not command.strip():
             raise FastcursorError("The command is empty.")
         think = _THINK.match(command)
-        if not think and (direct := commands.parse(command, self.desktop, self.browser)):
+        if not think and (direct := commands.parse(command, self.desktop, self.browser, self.executor.check_front)):
             # Braces that the user typed are text, not parameters, so each one stands for itself.
             braces = {name: f"{{{name}}}" for step in direct.steps for name in step.params()}
             return self._execute(direct.steps, braces, "builtin")
@@ -142,6 +126,9 @@ class Router:
             self.stats.record(route.name, result.ok, time.monotonic() - start)
         if result.outcome != "failed" or not self.agent:
             return result
+        if self.agent.usage.limited():
+            result.error += " Claude cannot continue, because the limit of your Claude plan is reached."
+            return result
         self._show("waiting")
         if not self.ui.confirm(f'"{route.name}" stopped. May Claude continue from here?', result.error):
             return result
@@ -169,14 +156,12 @@ class Router:
 
     def _show(self, state: str, message: str = "") -> None:
         self._status.state, self._status.message = state, message
-        self._status.calls_today = getattr(getattr(self.agent, "usage", None), "calls_today", 0)
+        self._status.calls_today = self.agent.usage.calls_today if self.agent else 0
         self.ui.status(self._status)
 
     # Saving what Claude did
 
     def _offer_save(self, command: str, steps: list[Step], repaired: RouteMatch | None) -> None:
-        from . import recording
-
         command = _THINK.sub("", command.strip(), count=1)
         typed = list(dict.fromkeys(s.text.strip() for s in steps if s.action == "type" and s.text.strip()))
         if repaired:
@@ -189,16 +174,8 @@ class Router:
             name = re.sub("[{}]", "", template)
         rest = [t for t in typed if t not in params.values()]
         pairs = [*params.items(), *((f"value{n}", t) for n, t in enumerate(rest, 1))]
-        try:
-            with self._form:
-                form = self.ui.edit_route(name, template, [s.describe() for s in steps], pairs)
-            if form:
-                route = recording.build_route(form, steps)
-                if repaired:  # write to the same file: two routes with one template could never be told apart
-                    route = replace(route, path=repaired.route.path, aliases=repaired.route.aliases)
-                self.ui.notify(f"Saved {self.store.save(route).name}.")
-        except FastcursorError as e:
-            self.ui.notify(str(e), error=True)
+        old = repaired.route if repaired else None
+        self.saver.save(steps, name, template, pairs, old)
 
 
 def _outcome(error: FastcursorError) -> str:

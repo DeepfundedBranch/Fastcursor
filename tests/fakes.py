@@ -113,7 +113,7 @@ class FakeDesktop(FakeSurface):
         self.log.append(("window", window.title, command))
         return True
 
-    def apps(self):
+    def apps(self, reload=False):
         return list(self.app_list)
 
     def launch(self, app: AppEntry):
@@ -164,6 +164,9 @@ class FakeBrowser(FakeSurface):
     def start(self):
         self.connected = True
 
+    def connect_running(self):
+        return self.connected
+
     def running(self):
         return self.connected
 
@@ -199,7 +202,7 @@ class FakeUI:
         self.notes: list[str] = []
         self.statuses: list[Status] = []
 
-    def confirm(self, question, detail=""):
+    def confirm(self, question, detail="", saving=False):
         self.asked.append(("confirm", question, detail))
         return self.confirm_answer
 

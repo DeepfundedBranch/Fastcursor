@@ -15,13 +15,13 @@ from types import SimpleNamespace
 import pytest
 
 from fastcursor import locate
-from fastcursor.errors import ActionFailed, Blocked, TargetNotFound
+from fastcursor.errors import ActionFailed, Blocked, NotAnswering, TargetNotFound
 from fastcursor.model import Element, Rect, Target, WindowInfo
-from fastcursor.win import apps, desktop, screen, uia
+from fastcursor.win import apps, desktop, screen, uia, windows
 
 FRAME = Rect(0, 0, 800, 600)
 WINDOW = WindowInfo(1, "Test", "test.exe", 10, FRAME)
-MENU, MULTILINE = 2, 88  # window handles of an open menu and of a classic editor
+MENU, MULTILINE, OURS = 2, 88, 77  # window handles of an open menu, a classic editor and our own window
 
 
 # A fake of UI Automation
@@ -44,7 +44,7 @@ class Node:
             uia._TYPE: uia.CONTROL_TYPES[role], uia._NAME: name, uia._ID: id, uia._ENABLED: True,
             uia._CONTROL: True, uia._OFFSCREEN: False, uia._PASSWORD: False, uia._FOCUSED: False, uia._VALUE: "",
             uia._CAN_INVOKE: "Invoke" in self.patterns, uia._FOCUSABLE: False, uia._HWND: None, uia._PID: 10,
-            uia._IS_DIALOG: False, uia._STATE: 0,
+            uia._IS_DIALOG: False, uia._STATE: 0, uia._FRAMEWORK: "Win32",
         }  # fmt: skip
         self.at, self.log, self.error, self.app = at, [], None, None
 
@@ -110,12 +110,13 @@ class Program:
         return SimpleNamespace(AddProperty=lambda n: None, AddPattern=lambda n: None)
 
     def CreateTreeWalker(self, condition):
-        def nearest(node, request):
+        def parent(node, request):
+            node = node.parent
             while node and not condition(node):
                 node = node.parent
             return node
 
-        return SimpleNamespace(NormalizeElementBuildCache=nearest)
+        return SimpleNamespace(GetParentElementBuildCache=parent)
 
     def CreatePropertyCondition(self, prop, value):
         return lambda node: node.props.get(prop) == value
@@ -135,6 +136,13 @@ class Program:
         if hwnd not in self.trees:
             raise com_error(uia._NOT_AVAILABLE)
         return self.trees[hwnd]
+
+    def ElementFromPoint(self, point):
+        def inside(node):
+            left, top, right, bottom = node.at
+            return left <= point.x < right and top <= point.y < bottom
+
+        return [node for root in self.trees.values() for node in root.walk() if inside(node)][-1]
 
     def GetFocusedElement(self):
         return self.focus
@@ -380,9 +388,27 @@ def test_refresh(make):
     assert reader.refresh(found) is None
     node.props[uia._OFFSCREEN], node.error = False, com_error(uia._NOT_AVAILABLE)
     assert reader.refresh(found) is None
-    node.error = com_error(uia._TIMEOUT)
-    with pytest.raises(ActionFailed, match="does not answer"):
-        reader.refresh(found)
+    for code in (uia._TIMEOUT, uia._FAIL):
+        node.error = com_error(code)
+        with pytest.raises(NotAnswering, match="does not answer"):
+            reader.refresh(found)
+
+
+def test_a_busy_program_is_not_the_same_as_no_focus(make):
+    reader, layers = make(Node("button", "A"))
+    program = reader._api
+
+    def fails(code):
+        def answer(request):
+            raise com_error(code)
+
+        return answer
+
+    program.GetFocusedElementBuildCache = fails(uia._FAIL)
+    assert reader.focused(WINDOW) is None
+    program.GetFocusedElementBuildCache = fails(uia._TIMEOUT)
+    with pytest.raises(NotAnswering):
+        reader.focused(WINDOW)
 
 
 # Acting
@@ -458,8 +484,9 @@ def test_errors_of_a_click(make):
     assert click(make, fail(uia._TIMEOUT)) == "invoke"
     assert click(make, fail(uia._NOT_AVAILABLE)) == "invoke"  # it closed its own window
     assert click(make, fail(0x80040204)) is None  # not supported after all, so a real click has to do it
-    with pytest.raises(ActionFailed, match="0x80004005"):
-        click(make, fail(0x80004005))
+    with pytest.raises(ActionFailed, match="0x80004005") as error:
+        click(make, fail(uia._FAIL))
+    assert not isinstance(error.value, NotAnswering)  # a second try could click twice
     disabled = with_patterns("button", Invoke=["Invoke"])
     disabled.props[uia._ENABLED] = False
     with pytest.raises(ActionFailed, match="disabled"):
@@ -483,7 +510,9 @@ def test_set_value(make):
     assert reader.set_value(found, "a\nb") and state.CurrentValue == "a\r\nb"
     node.props[uia._HWND] = MULTILINE
     assert not reader.set_value(found, "x") and state.CurrentValue == "a\r\nb"
-    node.props[uia._HWND] = None
+    node.props.update({uia._HWND: None, uia._FRAMEWORK: "Chrome"})
+    assert not reader.set_value(found, "x") and state.CurrentValue == "a\r\nb"
+    node.props[uia._FRAMEWORK] = "WPF"
     state.SetValue = lambda text: None  # a field that ignores it
     assert not reader.set_value(found, "x")
     node.props[uia._READ_ONLY] = True
@@ -498,6 +527,15 @@ def test_focus_counts_when_a_part_of_the_element_has_it(make):
     inner.app.focus = inner
     assert reader._has_focus(found["outer"].handle) and not reader._has_focus(found["other"].handle)
     assert reader.focus(found["other"]) and inner.app.focus is other
+
+
+def test_which_row_is_at_a_point(make):
+    text = Node("text", "Anna", at=(20, 12, 60, 28))
+    row, toolbar = Node("listitem", "Anna", children=[text]), Node("toolbar", at=(0, 25, 100, 60))
+    reader, layers = make(row, toolbar)
+    [found] = reader.elements(WINDOW, layers)
+    assert reader.is_at(found, 30, 20) and reader.is_at(found, 80, 15)
+    assert not reader.is_at(found, 30, 27)  # the toolbar lies over the lower edge of the row
 
 
 @pytest.mark.parametrize(("direction", "amounts"), [("down", (2, 4)), ("up", (2, 1)), ("right", (4, 2))])
@@ -524,20 +562,21 @@ def test_scroll_takes_the_largest_area(make, direction, amounts):
 def pc(monkeypatch):
     """A WindowsDesktop with recorded input, one window in front and no Windows below it."""
     me = object.__new__(desktop.WindowsDesktop)
-    me.calls, me.fresh, me.covered, me._seen = [], None, False, set()
+    me.calls, me.fresh, me.top, me.chromium, me._no_page = [], None, WINDOW.handle, False, set()
     log = lambda name: lambda *a: me.calls.append((name, *a))  # noqa: E731
     fake = SimpleNamespace(
         refresh=lambda e: me.fresh or e, click=lambda e: "invoke", focus=lambda e: True, focused=lambda w: None,
         clickable_point=lambda e: (e.rect.left, e.rect.top), set_value=lambda e, text: False,
         scroll=lambda *a: False, elements=lambda *a: [], in_dialog=lambda e, w, is_dialog: e,
+        is_at=lambda e, x, y: True,
     )  # fmt: skip
     monkeypatch.setattr(desktop.WindowsDesktop, "uia", fake)
     inputs = {name: log(name) for name in ("click", "press", "type_unicode", "wheel", "reset_pointer")}
     monkeypatch.setattr(desktop, "user_input", SimpleNamespace(**inputs))
     monkeypatch.setattr(desktop, "windows", SimpleNamespace(
         foreground=lambda: WINDOW, on_a_monitor=lambda x, y: x < 5000, popups=lambda h: [MENU],
-        root_at=lambda x, y: 99 if me.covered else WINDOW.handle, title=lambda h: "Cover", rect=lambda h: FRAME,
-        class_name=lambda h: "Chrome_WidgetWin_1",
+        root_at=lambda x, y: me.top, title=lambda h: "Cover", rect=lambda h: FRAME, is_ours=lambda h: h == OURS,
+        class_name=lambda h: "Chrome_WidgetWin_1" if me.chromium else "Notepad", is_dialog=lambda h: False,
     ))  # fmt: skip
     me.fake = fake
     return me
@@ -553,8 +592,45 @@ def test_click_uses_the_mouse_only_where_it_has_to(pc):
     assert pc.calls == [("click", *middle, "right", 1), ("click", *middle, "left", 1), ("click", *middle, "left", 2)]
 
 
+def test_our_own_window_makes_room_for_a_click(pc):
+    def move_away(handle, x, y):
+        pc.calls.append(("move_away", handle, x, y))
+        pc.top = WINDOW.handle
+
+    desktop.windows.move_away, pc.top = move_away, OURS
+    pc.click(element("button"), "right")
+    assert pc.calls == [("move_away", OURS, 50, 20), ("click", 50, 20, "right", 1)]
+    pc.calls.clear()
+    desktop.windows.move_away, pc.top = lambda *a: pc.calls.append("move_away"), OURS  # it stays
+    with pytest.raises(ActionFailed, match="covers"):
+        pc.click(element("button"), "right")
+    assert set(pc.calls) == {"move_away"}
+
+
+def test_our_own_window_moves_to_the_farthest_corner(monkeypatch):
+    moves = []
+    monkeypatch.setattr(windows, "rect", lambda hwnd: Rect(700, 500, 900, 600))
+    monkeypatch.setattr(windows.screen, "work_area", lambda x, y: Rect(-1000, 0, 1000, 700))
+    monkeypatch.setattr(windows, "SetWindowPos", lambda *a: moves.append(a[2:4]))
+    for point in ((800, 550), (-900, 10), (-900, 600)):
+        windows.move_away(OURS, *point)
+    assert moves == [(-988, 12), (788, 588), (788, 12)]
+
+
+def test_a_row_that_is_half_hidden(pc):
+    row, corner = element("listitem", "Anna"), (10, 10)
+    pc.fake.is_at = lambda e, x, y: (x, y) == corner  # what clickable_point() of the fixture returns
+    assert pc.click(row) == "send_input" and pc.calls == [("click", *corner, "left", 1)]
+    pc.calls.clear()
+    pc.fake.is_at = lambda e, x, y: False
+    assert pc.click(row) == "invoke"
+    with pytest.raises(ActionFailed, match="not completely visible"):
+        pc.click(row, "right")
+    assert pc.calls == []
+
+
 def test_click_never_goes_to_another_window(pc):
-    pc.covered = True
+    pc.top = 99
     with pytest.raises(ActionFailed, match="Cover"):
         pc.click(element("button"), "right")
     with pytest.raises(ActionFailed):
@@ -576,6 +652,8 @@ def test_type_text(pc):
     assert [c[1] for c in pc.calls] == ["ctrl+home", "ctrl+shift+end", "delete", ""]
     pc.fake.set_value = lambda *a: True
     assert pc.type_text("new", field, replace=True) == "set_value"
+    pc.chromium = True  # a web page gets no input event from set_value
+    assert pc.type_text("new", field, replace=True) == "send_input"
     pc.calls.clear()
     for target in (secret, field, None):  # the field itself, or whatever got the focus instead
         pc.fake.focused = lambda w: secret
@@ -601,10 +679,41 @@ def test_a_command_never_starts_in_our_own_window(pc):
     assert activated == [other.handle]
 
 
-def test_the_first_read_of_a_chromium_window_waits_for_its_content(pc):
+def test_program_names_follow_the_last_process_list(monkeypatch):
+    names = {7: "notepad.exe"}
+    monkeypatch.setattr(windows, "_names", {})
+    monkeypatch.setattr(windows.processes, "process_names", lambda: dict(names))
+    assert windows._process_name(7) == "notepad.exe"
+    names[7] = "discord.exe"  # Windows used the ID again
+    assert windows.running_processes() == {"discord.exe"}
+    assert windows._process_name(7) == "discord.exe"
+
+
+def test_apps_can_be_loaded_again(monkeypatch):
+    lists = iter([["old"], ["new"]])
+    monkeypatch.setattr(desktop.apps, "installed", lambda: next(lists))
+    me = object.__new__(desktop.WindowsDesktop)
+    me._apps = None
+    with ThreadPoolExecutor(1) as me._pool:
+        assert me.apps() == me.apps() == ["old"]
+        assert me.apps(reload=True) == me.apps() == ["new"]
+
+
+def test_a_chromium_window_without_its_page_is_read_again(pc, monkeypatch):
     title_bar, page = element("button", "Close", (700, 0, 750, 20)), element("document", "App", (0, 30, 800, 600))
     content = element("button", "Mute", (10, 100, 90, 130))
-    answers = iter([[title_bar], [title_bar, page], [title_bar, page, content], ["final"], ["later"]])
-    pc.fake.elements = lambda *a: next(answers)
-    assert pc.elements() == ["final"]  # after three reads that waited for the content
-    assert pc.elements() == ["later"]
+    empty, full, reads = [title_bar, page], [title_bar, page, content], []
+    pc.fake.elements = lambda *a: reads.append(1) or next(answers)
+    answers = iter([[title_bar], full])
+    assert pc.elements() == [title_bar] and len(reads) == 1  # another kind of program
+    pc.chromium = True
+    for _ in range(2):  # Chromium can stop describing the page, and then it takes time again
+        answers = iter([[title_bar], empty, full])
+        assert pc.elements() == full
+    monkeypatch.setattr(desktop, "CHROMIUM_WAIT_S", 0.05)
+    answers = iter([empty] * 1000)
+    assert pc.elements() == empty
+    reads.clear()
+    assert pc.elements() == empty and len(reads) == 1  # waiting did not help, so not again
+    answers = iter([full, empty, full])
+    assert pc.elements() == full == pc.elements()  # until it has a page again

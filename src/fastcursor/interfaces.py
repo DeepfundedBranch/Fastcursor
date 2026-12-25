@@ -63,6 +63,9 @@ class Browser(Surface, Protocol):
     def start(self) -> None:
         """Connect to the dedicated Chrome. Launch it when it does not run. Safe to call again."""
 
+    def connect_running(self) -> bool:
+        """Connect when the dedicated Chrome is open already. Never launches it."""
+
     def running(self) -> bool:
         """True when connected now. Fast: no network call that can block."""
 
@@ -116,7 +119,8 @@ class Desktop(Surface, Protocol):
     def window_command(self, window: WindowInfo, command: str) -> bool:
         """minimize, maximize, restore or close (a polite WM_CLOSE)."""
 
-    def apps(self) -> list[AppEntry]: ...
+    def apps(self, reload: bool = False) -> list[AppEntry]:
+        """The programs that launch() can start. `reload` reads the list again, for example after an installation."""
 
     def launch(self, app: AppEntry) -> None: ...
 
@@ -156,8 +160,11 @@ class Desktop(Surface, Protocol):
 class UI(Protocol):
     """What the core needs from the interface. Every method can be called from any thread."""
 
-    def confirm(self, question: str, detail: str = "") -> bool:
-        """Blocks until answered. No is the default."""
+    def confirm(self, question: str, detail: str = "", saving: bool = False) -> bool:
+        """Blocks until answered. No is the default, and the answer after Stop.
+
+        `saving`: the question belongs to the save form. Stop does not answer it, because Stop is about commands.
+        """
 
     def choose(self, question: str, options: list[str]) -> int | None: ...
 

@@ -125,6 +125,17 @@ def test_a_button_that_opens_a_dialog_returns_at_once(desktop, testapp, show):
     assert testapp.logged("answer No")
 
 
+def test_a_dialog_that_a_program_draws_itself(desktop, testapp):
+    desktop.click(testapp.find(id="own"))
+    dialog = until(lambda: (front := desktop.foreground()) and front.title == "Clean up" and front)
+    assert dialog, "the dialog is not in front"
+    ok, note = testapp.find(role="button", name="OK"), testapp.find(role="edit", name="Note")
+    assert "Erase the old files?" in ok.dialog and note.dialog == ok.dialog
+    assert note.submits == "OK"
+    desktop.click(ok)
+    assert testapp.logged("own dialog OK")
+
+
 def test_choose_from_a_combo_box(desktop, testapp):
     desktop.click(testapp.find(id="color"))
     blue = testapp.find(role="listitem", name="Blue")

@@ -115,7 +115,7 @@ def test_every_field_survives_in_many_combinations():
             case "type":
                 return Step(action, maybe, rnd.choice(NASTY), replace=rnd.random() < 0.5, surface=surface)
             case "key":
-                return Step(action, maybe, rnd.choice(["enter", "ctrl+shift+t", "+", "ctrl++", "#", "{", "5", "win"]),
+                return Step(action, text=rnd.choice(["enter", "ctrl+shift+t", "+", "ctrl++", "#", "{", "5", "win"]),
                             surface=surface)  # fmt: skip
             case "scroll":
                 return Step(action, maybe, rnd.choice(DIRECTIONS), rnd.randint(1, 100), surface=surface)
@@ -165,6 +165,7 @@ def test_obsidian_layout_is_accepted():
         (body("- key: a\n- run: calc.exe"), "step 2: a step needs exactly one action"),
         (body("- key: a\n  type: b"), "exactly one action"),
         (body("- key: a\n  shell: calc"), "unknown key|does not know the key 'shell'"),
+        (body("- key: enter\n  into: {role: edit, name: Search}"), 'step 1: key cannot have "into"'),
         (body("- open_app: x\n  amount: 2"), "does not know the key 'amount'"),
         (body("- open_app: ' '"), "needs a name"),
         (body("- key: ctrl+foo"), "unknown key 'foo'"),
