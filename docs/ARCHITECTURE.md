@@ -52,6 +52,7 @@ hotkey -> command box -> Router
 | `win/settle.py` | `SettleWatcher` |
 | `win/recorder.py` | `Recorder` |
 | `win/processes.py` | process list, integrity level, full-screen check |
+| `win/winapi.py` | ctypes declarations shared by `win/` |
 
 ## Rules that hold everywhere
 

@@ -140,7 +140,10 @@ class App:
     # Commands
 
     def open_box(self) -> None:
-        if self.backend and not self._busy.is_set():
+        if self._busy.is_set():  # the box would take the focus from the program that the command works in
+            self.ui.notify("A command is still running. Stop it first.", error=True)
+            return
+        if self.backend:
             self.backend.warm()  # does nothing when a session is ready
         self.ui.show_box()
 

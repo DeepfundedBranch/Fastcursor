@@ -75,6 +75,14 @@ def test_hotkeys_open_the_box_and_stop(make):
     assert app.control.stopped
 
 
+def test_no_box_over_a_running_command(make):
+    app = make()
+    app.start()
+    app._busy.set()
+    app.open_box()
+    assert app.ui.boxes == 0 and "still running" in app.ui.notes[-1]
+
+
 def test_claude_success_can_be_saved_and_replayed_without_claude(make):
     save = element("button", "Save")
     ui = ShellUI(form=RouteForm("Save it", "store the file", {}))

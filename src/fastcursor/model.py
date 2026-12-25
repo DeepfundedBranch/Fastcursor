@@ -67,6 +67,8 @@ class Element:
     focused: bool = False
     password: bool = False
     value: str = ""  # never filled for password fields
+    submits: str = ""  # name of the button that Enter presses from here: the default of the form or dialog
+    dialog: str = ""  # text of the dialog that the element is in, for the safety rules, else ""
     handle: Any = field(default=None, repr=False, compare=False)  # private to the surface that made it
 
 
