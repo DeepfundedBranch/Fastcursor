@@ -165,7 +165,8 @@ def make(monkeypatch):
                 trees = {MENU: Node("menu", children=menu), **trees}
             program = Program(trees)
             monkeypatch.setattr(uia, "_connect", lambda: (SimpleNamespace(**_INTERFACES), program))
-            facts = {"is_multiline_edit": lambda hwnd: hwnd == MULTILINE, "default_button": lambda hwnd: "Save"}
+            facts = {"is_multiline_edit": lambda hwnd: hwnd == MULTILINE, "default_button": lambda hwnd: "Save",
+                     "is_button": windows.is_button, "press_button": windows.press_button}  # fmt: skip
             monkeypatch.setattr(uia, "windows", SimpleNamespace(**facts))
             return uia.Uia(pool, lambda: program.focus), [(hwnd, FRAME) for hwnd in trees]
 
@@ -457,6 +458,19 @@ def test_click_uses_the_default_action_when_there_is_one(make):
     node = with_patterns("button", LegacyIAccessible=["DoDefaultAction"])
     node.props[uia._DEFAULT_ACTION] = "Press"
     assert click(make, node) == "default_action"
+
+
+def test_a_click_that_opens_a_dialog_keeps_the_program_readable(make, monkeypatch):
+    pressed = []
+    monkeypatch.setattr(windows, "class_name", lambda hwnd: "WindowsForms10.BUTTON.app.0.1" if hwnd == 5 else "Other")
+    monkeypatch.setattr(windows, "PostMessageW", lambda *a: pressed.append(a) or 1)
+    button = with_patterns("button", Invoke=["Invoke"])
+    button.props[uia._HWND] = 5
+    assert click(make, button) == "button_message" and pressed == [(5, windows.BM_CLICK, 0, 0)]
+    assert button.log == []
+    item = with_patterns("menuitem", Invoke=["Invoke"])
+    item.props[uia._FRAMEWORK] = "WinForm"
+    assert click(make, item) is None and item.log == []  # so a real click has to do it
 
 
 def test_click_does_not_wait_for_the_dialog_that_it_opened(make):

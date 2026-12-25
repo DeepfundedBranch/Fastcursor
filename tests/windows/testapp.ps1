@@ -71,6 +71,8 @@ $own.Add_Click({
     $note.SetBounds(120, 60, 100, 28)
     $modal.Controls.AddRange(@($label, $ok, $note))
     $modal.AcceptButton = $ok
+    $modal.KeyPreview = $true
+    $modal.Add_KeyDown({ if ($_.KeyCode -eq 'Escape') { $modal.Close() } })
     Write-Log "own dialog $($modal.ShowDialog($form))"
 })
 

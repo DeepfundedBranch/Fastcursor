@@ -68,6 +68,8 @@ PATTERNS = {
     "Invoke": 10000, "Value": 10002, "Scroll": 10004, "ExpandCollapse": 10005, "SelectionItem": 10010,
     "Text": 10014, "Toggle": 10015, "LegacyIAccessible": 10018,
 }  # fmt: skip
+# These programs handle a click inside the call. If that opens a dialog, UI Automation cannot read it until it closes.
+_BLOCKING = ("WinForm",)
 _CLICK_PATTERNS = ("Invoke", "SelectionItem", "Toggle", "ExpandCollapse", "LegacyIAccessible")
 _DESCENDANTS = 4
 _IGNORE_CASE = 1
@@ -472,14 +474,19 @@ class Uia:
             pointer = element.handle.BuildUpdatedCache(self._click_cache)
             if not pointer.CachedIsEnabled:
                 raise ActionFailed(f"{label(element)} is disabled.")
-            for name, action in self._click_actions(pointer, element.role in ITEMS):
+            for name, action in self._click_actions(pointer, element.role):
                 if self._run(action):
                     return name
         return None
 
-    def _click_actions(self, pointer: Any, select_first: bool) -> Iterator[tuple[str, Callable[[], None]]]:
+    def _click_actions(self, pointer: Any, role: str) -> Iterator[tuple[str, Callable[[], None]]]:
         patterns = {name: self._pattern(pointer.GetCachedPattern, name) for name in _CLICK_PATTERNS}
-        if select_first and patterns["SelectionItem"]:
+        hwnd = pointer.CachedNativeWindowHandle or 0
+        if role == "button" and windows.is_button(hwnd):
+            yield "button_message", lambda: windows.press_button(hwnd)
+        if pointer.GetCachedPropertyValue(_FRAMEWORK) in _BLOCKING:
+            patterns["Invoke"] = patterns["LegacyIAccessible"] = None
+        if role in ITEMS and patterns["SelectionItem"]:
             yield "select", patterns["SelectionItem"].Select
         if patterns["Invoke"]:
             yield "invoke", patterns["Invoke"].Invoke

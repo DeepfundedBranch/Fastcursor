@@ -72,6 +72,44 @@ def wait(title, limit=20):
     return None
 
 
+def dialog_in_front(limit=4):
+    end = time.monotonic() + limit
+    while time.monotonic() < end:
+        if (front := desktop.foreground()) and front.title == "Question":
+            return front
+        time.sleep(0.01)
+    return None
+
+
+def notepad_menus():
+    program = subprocess.Popen(["notepad.exe"])
+    programs.append(program)
+    window = None
+    while not window:
+        window = next((w for w in desktop.windows() if w.pid == program.pid), None)
+    desktop.activate(window)
+    time.sleep(0.5)
+    from fastcursor.model import Target
+    for i in range(25):
+        times = []
+        for name in ("Edit", "Select All", None):
+            start = time.perf_counter()
+            try:
+                if name:
+                    found = None
+                    while not found:
+                        found = desktop.find(Target(role="menuitem", name=name))
+                    desktop.click(found)
+                else:
+                    while desktop.find(Target(role="menuitem", name="Select All")):
+                        pass
+                text = ""
+            except Exception as e:
+                text = f" {type(e).__name__} {e}"
+            times.append(f"{(time.perf_counter() - start) * 1000:.0f}{text}")
+        print("  notepad menu", i, times, flush=True)
+
+
 def fresh_client():
     CoInitializeEx(0)
     own = CoCreateInstance(api.__class__ and uia._types.CUIAutomation8._reg_clsid_, interface=uia._types.IUIAutomation2, clsctx=CLSCTX_INPROC_SERVER)
@@ -124,7 +162,7 @@ def case(main, name, how):
         print(f"    (the click {text} after {(time.perf_counter() - start) * 1000:.0f} ms)", flush=True)
 
     threading.Thread(target=run, daemon=True).start()
-    dialog = wait("Question", 4)
+    dialog = dialog_in_front()
     if not dialog:
         print("    NO DIALOG")
         return
@@ -137,13 +175,15 @@ def case(main, name, how):
         timed("other process", lambda: subprocess.run([sys.executable, "-c", CLIENT, str(dialog.handle)], capture_output=True, text=True, timeout=20).stdout.strip())
     windows.PostMessageW(dialog.handle, 0x10, 0, 0)
     time.sleep(0.5)
-    if wait("Question", 0.1):
+    if dialog_in_front(0.05):
         print("    the dialog did not close")
     timed("main window afterwards", lambda: api.ElementFromHandle(window.handle).CurrentName)
 
 
 programs = []
 try:
+    notepad_menus()
+    programs[-1].kill()
     for title, command in {
         "main winforms": ["powershell", "-NoProfile", "-STA", "-Command", FORMS],
         "main wpf": ["powershell", "-NoProfile", "-STA", "-Command", WPF],

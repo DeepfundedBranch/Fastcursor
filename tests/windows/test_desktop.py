@@ -156,8 +156,8 @@ def test_enter_in_a_file_dialog_presses_its_default_button(desktop, notepad):
     field = until(lambda: (e := desktop.focused()) and e.role in ("edit", "combobox") and e)
     assert field, desktop.focused()
     assert field.submits == "Open" and field.dialog.startswith("Open")
-    desktop.press("esc")
-    assert until(lambda: desktop.foreground().handle == notepad.window.handle)
+    # While the dialog still loads the folder, Esc only stops that.
+    assert until(lambda: desktop.foreground().handle == notepad.window.handle or desktop.press("esc"))
 
 
 # Windows

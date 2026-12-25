@@ -32,6 +32,9 @@ packages = ["src/fastcursor"]
 testpaths = ["tests"]
 pythonpath = ["tests"]
 timeout = 60
+# Windows raises harmless exceptions inside COM calls. faulthandler then reads the stacks of running threads, which can
+# break the call in the middle, and every later call fails.
+addopts = "-p no:faulthandler"
 markers = [
   "chrome: needs a real Chrome or Chromium",
   "windows: needs a real Windows desktop",

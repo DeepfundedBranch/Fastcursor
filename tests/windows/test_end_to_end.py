@@ -386,6 +386,7 @@ def test_claude_types_unicode_and_the_saved_route_replays_it(tmp_path, play):
         p.wait_for_text(first)
         [call] = p.app.backend.calls
         assert "app notepad.exe" in call["prompt"]
+        wait_until(lambda: p.app.store.routes, "the saved route")  # the form has its own thread
         [route] = p.app.store.routes
         assert route.template == "write {text} in notepad" and route.steps[0].text == "{text}"
         assert first not in Path(route.path).read_text(encoding="utf-8")

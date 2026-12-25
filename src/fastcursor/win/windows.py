@@ -72,7 +72,7 @@ DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_CLOAKED = 9, 14
 SW_RESTORE = 9
 SWP_NOSIZE, SWP_NOZORDER, SWP_NOACTIVATE, SWP_ASYNCWINDOWPOS = 0x1, 0x4, 0x10, 0x4000
 MARGIN = 12  # pixels between our own window and the edge of the monitor
-WM_CLOSE, WM_SYSCOMMAND = 0x0010, 0x0112
+WM_CLOSE, WM_SYSCOMMAND, BM_CLICK = 0x0010, 0x0112, 0x00F5
 DM_GETDEFID, DC_HASDEFID = 0x0400, 0x534B
 SMTO_ABORTIFHUNG = 0x2
 _COMMANDS = {
@@ -115,6 +115,17 @@ def rect(hwnd: int) -> Rect | None:
 
 def is_multiline_edit(hwnd: int) -> bool:
     return "edit" in class_name(hwnd).lower() and bool(GetWindowLongW(hwnd, GWL_STYLE) & ES_MULTILINE)
+
+
+def is_button(hwnd: int) -> bool:
+    """A push button that is a window of its own: a classic one or one of Windows Forms."""
+    name = class_name(hwnd).lower() if hwnd else ""
+    return name == "button" or (name.startswith("windowsforms") and ".button." in name)
+
+
+def press_button(hwnd: int) -> bool:
+    """Posted, so nothing waits for a dialog that the button opens."""
+    return bool(PostMessageW(hwnd, BM_CLICK, 0, 0))
 
 
 def is_dialog(hwnd: int) -> bool:
