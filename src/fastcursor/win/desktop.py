@@ -35,7 +35,7 @@ class WindowsDesktop:
         self._apps: Future[list[AppEntry]] | None = None
         self._thread = MessageThread()
         self._settle = SettleWatcher(self._thread)
-        self._recorder = Recorder(self._element_at, self.focused, self.foreground)
+        self._recorder = Recorder(self._element_at, self._focused_text, self.foreground)
         self._seen: set[int] = set()  # windows that were read before
         self._closed = False
 
@@ -59,6 +59,11 @@ class WindowsDesktop:
                 self._pool.shutdown(wait=False, cancel_futures=True)
 
     def begin_command(self) -> None:
+        # The form that saves a route can still be open and in front. Keys and text must not go into it.
+        if windows.foreground_handle() and not self.foreground():
+            others = (window for window in self.windows() if not windows.IsIconic(window.handle))
+            if window := next(others, None):
+                self.activate(window)
         user_input.reset_pointer()
         self._settle.begin()
 
@@ -83,14 +88,24 @@ class WindowsDesktop:
 
     def find(self, target: Target) -> Element | None:
         window = self._readable_window()
-        return self.uia.find(target, window, self._layers(window), _is_dialog(window)) if window else None
+        if not window:
+            return None
+        return self._in_dialog(self.uia.find(target, window, self._layers(window), _is_dialog(window)), window)
 
     def refresh(self, element: Element) -> Element | None:
-        return self.uia.refresh(element)
+        return self._in_dialog(self.uia.refresh(element), self.foreground())
 
-    def focused(self, text: bool = True) -> Element | None:
+    def focused(self) -> Element | None:
         window = self.foreground()
-        return self.uia.focused(window, text) if window else None
+        return self._in_dialog(self.uia.focused(window), window) if window else None
+
+    def _focused_text(self) -> Element | None:
+        """With the whole text of the field, for the recorder."""
+        window = self.foreground()
+        return self.uia.focused(window, text=True) if window else None
+
+    def _in_dialog(self, element: Element | None, window: WindowInfo | None) -> Element | None:
+        return self.uia.in_dialog(element, window, _is_dialog(window)) if element and window else element
 
     def screenshot(self, max_side: int = 1280) -> bytes:
         return screen.screenshot(self._front().rect, max_side)
@@ -190,13 +205,13 @@ class WindowsDesktop:
         if element:
             fresh = self._fresh(element)
             _refuse_password(fresh)
-            if replace and self.uia.set_value(fresh, text, _single_line):
+            if replace and self.uia.set_value(fresh, text):
                 return "set_value"
             if not self.uia.focus(fresh):
                 self._real_click(fresh)
                 if not self.uia.focus(fresh):
                     raise ActionFailed(f"{label(fresh)} does not take the keyboard focus.")
-        focused = self.focused(text=False)  # read right before typing: this is where the text will go
+        focused = self.uia.focused(self._front())  # read right before typing: this is where the text will go
         if not focused:
             raise ActionFailed("Nothing has the keyboard focus.")
         _refuse_password(focused)
@@ -291,11 +306,6 @@ class WindowsDesktop:
 def _is_dialog(window: WindowInfo) -> bool:
     """The text of a message box says what its buttons mean, so it is read as well."""
     return windows.class_name(window.handle) == DIALOG_CLASS
-
-
-def _single_line(hwnd: int) -> bool:
-    """Setting the text of a classic editor clears its "changed" mark, and Notepad would then close without saving."""
-    return not (hwnd and windows.is_multiline_edit(hwnd))
 
 
 def _refuse_password(element: Element) -> None:

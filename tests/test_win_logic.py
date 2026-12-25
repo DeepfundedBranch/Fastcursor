@@ -9,6 +9,7 @@ import ctypes
 import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -20,7 +21,7 @@ from fastcursor.win import apps, desktop, screen, uia
 
 FRAME = Rect(0, 0, 800, 600)
 WINDOW = WindowInfo(1, "Test", "test.exe", 10, FRAME)
-MENU = 2  # window handle of an open menu
+MENU, MULTILINE = 2, 88  # window handles of an open menu and of a classic editor
 
 
 # A fake of UI Automation
@@ -43,6 +44,7 @@ class Node:
             uia._TYPE: uia.CONTROL_TYPES[role], uia._NAME: name, uia._ID: id, uia._ENABLED: True,
             uia._CONTROL: True, uia._OFFSCREEN: False, uia._PASSWORD: False, uia._FOCUSED: False, uia._VALUE: "",
             uia._CAN_INVOKE: "Invoke" in self.patterns, uia._FOCUSABLE: False, uia._HWND: None, uia._PID: 10,
+            uia._IS_DIALOG: False, uia._STATE: 0,
         }  # fmt: skip
         self.at, self.log, self.error, self.app = at, [], None, None
 
@@ -107,6 +109,14 @@ class Program:
     def CreateCacheRequest(self):
         return SimpleNamespace(AddProperty=lambda n: None, AddPattern=lambda n: None)
 
+    def CreateTreeWalker(self, condition):
+        def nearest(node, request):
+            while node and not condition(node):
+                node = node.parent
+            return node
+
+        return SimpleNamespace(NormalizeElementBuildCache=nearest)
+
     def CreatePropertyCondition(self, prop, value):
         return lambda node: node.props.get(prop) == value
 
@@ -147,6 +157,8 @@ def make(monkeypatch):
                 trees = {MENU: Node("menu", children=menu), **trees}
             program = Program(trees)
             monkeypatch.setattr(uia, "_connect", lambda: (SimpleNamespace(**_INTERFACES), program))
+            facts = {"is_multiline_edit": lambda hwnd: hwnd == MULTILINE, "default_button": lambda hwnd: "Save"}
+            monkeypatch.setattr(uia, "windows", SimpleNamespace(**facts))
             return uia.Uia(pool, lambda: program.focus), [(hwnd, FRAME) for hwnd in trees]
 
         yield build
@@ -245,14 +257,16 @@ def test_elements_are_sorted_and_menus_come_first(make):
 
 
 def test_a_menu_that_is_also_listed_inside_the_window_counts_once(make):
-    reader, layers = make(Node("menuitem", "Open"), Node("button", "A", at=(10, 40, 90, 60)), menu=[Node("menuitem", "Open")])
+    reader, layers = make(
+        Node("menuitem", "Open"), Node("button", "A", at=(10, 40, 90, 60)), menu=[Node("menuitem", "Open")]
+    )
     assert [e.name for e in reader.elements(WINDOW, layers)] == ["Open", "A"]
 
 
 def test_text_is_read_in_dialogs_and_when_there_is_nothing_else(make):
     reader, layers = make(Node("text", "Delete the file?"), Node("button", "Yes", at=(10, 50, 90, 70)))
     assert [e.role for e in reader.elements(WINDOW, layers)] == ["button"]
-    assert [e.role for e in reader.elements(WINDOW, layers, with_text=True)] == ["text", "button"]
+    assert [e.role for e in reader.elements(WINDOW, layers, is_dialog=True)] == ["text", "button"]
     reader, layers = make(Node("text", "Loading"))
     assert [e.name for e in reader.elements(WINDOW, layers)] == ["Loading"]
 
@@ -267,6 +281,54 @@ def test_a_row_without_a_name_is_called_by_its_first_text(make):
     assert reader.refresh(found).name == "Anna"
 
 
+def test_the_window_is_a_dialog(make):
+    reader, layers = make(
+        Node("text", "Save  the\nfile?", at=(10, 10, 90, 30)),
+        Node("edit", "File name", at=(10, 40, 90, 60)),
+        Node("button", "Cancel", at=(10, 70, 90, 90)),
+    )
+    _, field, cancel = reader.elements(WINDOW, layers, is_dialog=True)
+    assert field.dialog == cancel.dialog == "Test Save the file?"
+    assert field.submits == "Save" and cancel.submits == ""  # Enter on a button presses that button
+    [plain, _] = reader.elements(WINDOW, layers)
+    assert plain.dialog == plain.submits == ""
+    assert reader.in_dialog(plain, WINDOW, is_dialog=True) == field
+
+
+def test_a_dialog_inside_the_window(make):
+    field, ok = Node("edit", "Reason", at=(210, 230, 290, 250)), Node("button", "OK", at=(210, 260, 290, 280))
+    ok.props[uia._STATE] = 0x100
+    text = Node("text", "Delete the message? " + "x" * 400, at=(210, 205, 290, 225))
+    dialog = Node("group", "Sure?", at=(200, 200, 300, 300), children=[text, field, ok])
+    dialog.props[uia._IS_DIALOG] = True
+    behind = Node("button", "Behind")
+    reader, layers = make(behind, dialog)
+    found = {e.name: e for e in reader.elements(WINDOW, layers)}
+    assert found.keys() == {"Behind", "Reason", "OK"}
+    assert found["OK"].dialog == found["Reason"].dialog
+    assert found["OK"].dialog.startswith("Sure? Delete the message? xx") and len(found["OK"].dialog) == 300
+    assert found["Reason"].submits == "OK" and found["OK"].submits == "" == found["Behind"].dialog
+    for name in found:
+        alone = reader.find(Target(name=name), WINDOW, layers, False)
+        assert reader.in_dialog(alone, WINDOW, is_dialog=False) == found[name]
+    dialog.FindAllBuildCache = lambda *a: (_ for _ in ()).throw(com_error(uia._NOT_AVAILABLE))
+    assert reader.in_dialog(found["OK"], WINDOW, is_dialog=False) is None  # it closed
+    assert reader.elements(WINDOW, layers)[0].dialog == ""
+
+
+def test_focused_reads_long_text_only_for_the_recorder(make):
+    line, editor, page = Node("edit", "Name"), Node("edit", "Notes"), Node("document", "Page")
+    editor.props[uia._HWND] = MULTILINE
+    reader, _ = make(line, editor, page)
+    for node in (line, editor, page):
+        node.props[uia._VALUE] = "x" * 5000
+    lengths = {}
+    for node in (line, editor, page):
+        node.app.focus = node
+        lengths[node.CachedName] = [len(reader.focused(WINDOW, text).value) for text in (False, True)]
+    assert lengths == {"Name": [uia.MAX_VALUE, 5000], "Notes": [0, 5000], "Page": [0, 5000]}
+
+
 def test_password_values_are_never_read(make):
     secret = Node("edit", "Password")
     secret.props.update({uia._PASSWORD: True, uia._VALUE: "secret"})  # Node raises when somebody reads the value
@@ -274,7 +336,7 @@ def test_password_values_are_never_read(make):
     [found] = reader.elements(WINDOW, layers)
     assert found.password and found.value == ""
     secret.app.focus = secret
-    assert reader.focused(WINDOW).value == ""
+    assert reader.focused(WINDOW).value == reader.focused(WINDOW, text=True).value == ""
 
 
 def test_find_prefers_the_id_then_the_name(make):
@@ -418,12 +480,14 @@ def test_set_value(make):
     node.props.update({uia._READ_ONLY: False, uia._HWND: 77})
     reader, layers = make(node)
     [found] = reader.elements(WINDOW, layers)
-    assert reader.set_value(found, "a\nb", lambda hwnd: hwnd == 77)
-    assert not reader.set_value(found, "x", lambda hwnd: False)
+    assert reader.set_value(found, "a\nb") and state.CurrentValue == "a\r\nb"
+    node.props[uia._HWND] = MULTILINE
+    assert not reader.set_value(found, "x") and state.CurrentValue == "a\r\nb"
+    node.props[uia._HWND] = None
     state.SetValue = lambda text: None  # a field that ignores it
-    assert not reader.set_value(found, "x", lambda hwnd: True)
+    assert not reader.set_value(found, "x")
     node.props[uia._READ_ONLY] = True
-    assert not reader.set_value(found, "x", lambda hwnd: True)
+    assert not reader.set_value(found, "x")
 
 
 def test_focus_counts_when_a_part_of_the_element_has_it(make):
@@ -463,14 +527,13 @@ def pc(monkeypatch):
     me.calls, me.fresh, me.covered, me._seen = [], None, False, set()
     log = lambda name: lambda *a: me.calls.append((name, *a))  # noqa: E731
     fake = SimpleNamespace(
-        refresh=lambda e: me.fresh or e, click=lambda e: "invoke", focus=lambda e: True, focused=lambda w, text: None,
-        clickable_point=lambda e: (e.rect.left, e.rect.top), set_value=lambda e, text, allowed: False,
-        scroll=lambda *a: False, elements=lambda *a: [],
+        refresh=lambda e: me.fresh or e, click=lambda e: "invoke", focus=lambda e: True, focused=lambda w: None,
+        clickable_point=lambda e: (e.rect.left, e.rect.top), set_value=lambda e, text: False,
+        scroll=lambda *a: False, elements=lambda *a: [], in_dialog=lambda e, w, is_dialog: e,
     )  # fmt: skip
     monkeypatch.setattr(desktop.WindowsDesktop, "uia", fake)
-    monkeypatch.setattr(
-        desktop, "user_input", SimpleNamespace(**{n: log(n) for n in "click press type_unicode wheel".split()})
-    )
+    inputs = {name: log(name) for name in ("click", "press", "type_unicode", "wheel", "reset_pointer")}
+    monkeypatch.setattr(desktop, "user_input", SimpleNamespace(**inputs))
     monkeypatch.setattr(desktop, "windows", SimpleNamespace(
         foreground=lambda: WINDOW, on_a_monitor=lambda x, y: x < 5000, popups=lambda h: [MENU],
         root_at=lambda x, y: 99 if me.covered else WINDOW.handle, title=lambda h: "Cover", rect=lambda h: FRAME,
@@ -506,7 +569,7 @@ def test_type_text(pc):
     field, secret = element("edit", "Name"), element("edit", "PIN", password=True)
     with pytest.raises(ActionFailed, match="keyboard focus"):
         pc.type_text("x")
-    pc.fake.focused = lambda w, text: field
+    pc.fake.focused = lambda w: field
     assert pc.type_text("hi") == "send_input" and pc.calls == [("type_unicode", "hi")]
     pc.calls.clear()
     pc.type_text("", field, replace=True)
@@ -515,10 +578,27 @@ def test_type_text(pc):
     assert pc.type_text("new", field, replace=True) == "set_value"
     pc.calls.clear()
     for target in (secret, field, None):  # the field itself, or whatever got the focus instead
-        pc.fake.focused = lambda w, text: secret
+        pc.fake.focused = lambda w: secret
         with pytest.raises(Blocked):
             pc.type_text("1234", target)
     assert pc.calls == []
+
+
+def test_a_command_never_starts_in_our_own_window(pc):
+    minimized, other, older = (replace(WINDOW, handle=handle) for handle in (5, 6, 7))
+    activated, front = [], None
+    pc._settle = SimpleNamespace(begin=lambda: None)
+    fake = desktop.windows
+    fake.foreground_handle, fake.foreground = lambda: 4, lambda: front
+    fake.app_windows, fake.IsIconic = lambda: [minimized, other, older], lambda handle: handle == minimized.handle
+    fake.activate = activated.append
+    pc.begin_command()
+    assert activated == [other.handle]
+    front = WINDOW  # another program is in front already
+    pc.begin_command()
+    fake.foreground_handle, front = lambda: 0, None  # the lock screen
+    pc.begin_command()
+    assert activated == [other.handle]
 
 
 def test_the_first_read_of_a_chromium_window_waits_for_its_content(pc):

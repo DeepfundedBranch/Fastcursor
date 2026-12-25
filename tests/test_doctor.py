@@ -30,7 +30,7 @@ def desktop():
 @pytest.fixture
 def run(settings, desktop, monkeypatch, capsys):
     """Everything is in order, until a test changes it."""
-    monkeypatch.setattr(doctor, "_per_monitor_aware", lambda: True)
+    monkeypatch.setattr("fastcursor.win.screen.per_monitor_aware", lambda: True)
     monkeypatch.setattr(fastcursor.chrome, "find_chrome", lambda path: r"C:\chrome.exe")
     monkeypatch.setattr(sdk_backend, "find_claude", lambda settings: r"C:\claude.exe")
     monkeypatch.setattr(sdk_backend, "auth_status", lambda settings: PLAN)
@@ -81,7 +81,7 @@ def test_desktop_problems(run, desktop, change, line):
 
 
 def test_wrong_scaling_is_a_problem(run, monkeypatch):
-    monkeypatch.setattr(doctor, "_per_monitor_aware", lambda: False)
+    monkeypatch.setattr("fastcursor.win.screen.per_monitor_aware", lambda: False)
     code, out = run()
     assert code == 1 and "[PROBLEM] Scaling" in out and sys.executable in out
 

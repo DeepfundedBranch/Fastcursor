@@ -194,14 +194,14 @@ class Player:
 
     def fill_form(self, command: str = "") -> None:
         """Answer the form that saves a route, with the keyboard."""
-        wait_until(lambda: self.front_is(self.ui._dialog), "the save form in front")
+        wait_until(lambda: self.front_is(self.ui._form), "the save form in front")
         if command:
             type_keys(command)
-        question = self.ui._dialog._question
+        question = self.ui._form._question
         wait_until(lambda: self.on_tk(lambda: question.template.strip()), "a command in the save form")
         time.sleep(0.4)  # the dialog ignores the keyboard in its first moment
         sent.press("enter")
-        wait_until(lambda: not self.ui._dialog.visible, "the save form closed")
+        wait_until(lambda: not self.ui._form.visible, "the save form closed")
 
     # Notepad
 

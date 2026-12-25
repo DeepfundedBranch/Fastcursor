@@ -82,7 +82,6 @@ _UNSUPPORTED = {0x80040204, 0x80131509, 0x80004001}  # not supported, invalid op
 
 CONNECT_MS, CALL_MS = 2000, 2000
 FOCUS_S = 0.3
-EXACT = 150  # locate.score: the ID or the whole name fits
 MAX_ELEMENTS = 2000  # per window. Nobody can use more, and reading them takes time.
 MAX_TEXT, MAX_VALUE, MAX_DIALOG = 100_000, 4000, 300  # characters
 
@@ -106,15 +105,20 @@ def visible(elements: Iterable[Element], frame: Rect | None) -> list[Element]:
 
 
 def useful(elements: Iterable[Element]) -> list[Element]:
-    """Without containers, parts of scroll bars and wrappers that repeat what is inside them."""
+    """Without containers, parts of scroll bars and repetitions."""
 
     def wanted(e: Element) -> bool:
         if e.role in _CONTAINERS or _SCROLL_BAR_PART.fullmatch(e.automation_id):
             return False
         return e.role in INTERACTIVE or bool(e.name or e.automation_id)
 
+    return once(filter(wanted, elements))
+
+
+def once(elements: Iterable[Element]) -> list[Element]:
+    """Windows can list an open menu a second time, as a part of the window. A wrapper repeats its only button."""
     kept: dict[Any, Element] = {}
-    for e in filter(wanted, elements):
+    for e in elements:
         key = (e.name, e.rect)
         if key not in kept or (e.role in INTERACTIVE and kept[key].role not in INTERACTIVE):
             kept[key] = e
@@ -267,13 +271,21 @@ class Uia:
 
         Plain text only counts in a dialog, or when there is nothing else. `is_dialog`: the window is one.
         """
-        found = self._list(window, layers, self._listed_or_text if is_dialog else self._listed)
-        if is_dialog and found:
-            with _readable(f'The window "{window.title}"'):
-                tell(found, *self._describe(window))
-        return found or self._list(window, layers, self._listed_or_text)
+        found = self._list(window, layers, is_dialog)
+        if is_dialog:
+            self._tell(found, window)
+        return found
 
-    def _list(self, window: WindowInfo, layers: Sequence[Layer], condition: Any) -> list[Element]:
+    def _tell(self, elements: list[Element], window: WindowInfo, root: Any = None) -> None:
+        with _readable(f'The window "{window.title}"'):
+            try:
+                tell(elements, *self._describe(window, root))
+            except COMError as e:
+                if _code(e) not in _GONE:  # else it just closed
+                    raise
+
+    def _list(self, window: WindowInfo, layers: Sequence[Layer], with_text: bool) -> list[Element]:
+        condition = self._listed_or_text if with_text else self._listed
         found, dialogs = [], []
         for layer in layers:
             read = []
@@ -283,11 +295,10 @@ class Uia:
             if any(e.role in ITEMS and not e.name for e in read):
                 name_rows(read, self._read(window, layer, self._texts))
             found += reading_order(useful(read))
-        found = useful(found)  # Windows can list an open menu a second time, as a part of the window
+        found = once(found)
         for dialog in dialogs:  # not a window, but a part of the page or the program that looks like one
-            with _readable(label(dialog)):
-                tell([e for e in found if dialog.rect.contains(*e.rect.center)], *self._describe(window, dialog.handle))
-        return found
+            self._tell([e for e in found if dialog.rect.contains(*e.rect.center)], window, dialog.handle)
+        return found if found or with_text else self._list(window, layers, with_text=True)
 
     def find(self, target: Target, window: WindowInfo, layers: Sequence[Layer], is_dialog: bool) -> Element | None:
         """What locate.best() would choose from elements(), but without reading everything when a name or ID fits.
@@ -307,12 +318,12 @@ class Uia:
                 found = reading_order(self._read(window, layer, self._any(*exact)))
                 for_id += [e for e in found if target.automation_id and e.automation_id == target.automation_id]
                 for_name += found if special else useful(found)
-            best = locate.best(target, for_id) or locate.best(target, for_name)
-            if best and locate.score(target, best) >= EXACT:
+            best = locate.best(target, once(for_id)) or locate.best(target, for_name)
+            if best and locate.score(target, best) >= locate.EXACT:
                 return best
             if not target.name:
                 return None  # the ID was the only thing known about it
-        return locate.best(target, self.elements(window, layers, is_dialog or special))
+        return locate.best(target, self._list(window, layers, is_dialog or special))
 
     def refresh(self, element: Element) -> Element | None:
         try:
@@ -326,17 +337,45 @@ class Uia:
         fresh.name = fresh.name or element.name  # from name_rows()
         return fresh if not pointer.CachedIsOffscreen and visible([fresh], None) else None
 
-    def focused(self, window: WindowInfo, text: bool = True) -> Element | None:
-        """The element with the keyboard focus. `text`: read its text in every way there is."""
+    def in_dialog(self, element: Element, window: WindowInfo, is_dialog: bool) -> Element | None:
+        """Fill in `dialog` and `submits`, which the safety rules ask about. None when the element is gone."""
         try:
-            pointer = self._api.GetFocusedElementBuildCache(self._cache)
+            root = None if is_dialog else self._dialogs.NormalizeElementBuildCache(element.handle, self._dialog_cache)
+            if is_dialog or (root and root.GetCachedPropertyValue(_IS_DIALOG)):  # else no dialog is around it
+                tell([element], *self._describe(window, root))
+        except COMError as e:
+            if _code(e) in _GONE:
+                return None
+            with _readable(label(element)):
+                raise
+        return element
+
+    def _describe(self, window: WindowInfo, root: Any = None) -> tuple[str, str]:
+        """The text of a dialog and the name of its default button. Without `root` the whole window is the dialog."""
+        title = root.CachedName or "" if root else window.title
+        pointer = root or self._api.ElementFromHandle(window.handle)
+        parts = self._find_all(pointer, self._dialog_parts, self._dialog_cache, window)
+        default = "" if root else windows.default_button(window.handle)
+        for e in parts:
+            if not default and e.role == "button" and (e.handle.GetCachedPropertyValue(_STATE) or 0) & _STATE_DEFAULT:
+                default = e.name
+        return dialog_text(title, [e for e in parts if e.role == "text"]), default
+
+    def focused(self, window: WindowInfo, text: bool = False) -> Element | None:
+        """The element with the keyboard focus. Every key press asks for it, so it has long text only with `text`."""
+        try:
+            pointer = self._api.GetFocusedElementBuildCache(self._focus_cache)
         except COMError:  # nothing has the focus, or it is moving right now
             return None
         if not pointer or pointer.CachedProcessId == os.getpid():
             return None
-        element = self._element(pointer, window.title, window.app)
-        if text and element.role in FIELDS and not element.value and not element.password:
-            element.value = self._text(pointer)
+        element = self._element(pointer, window.title, window.app, with_value=False)
+        if element.password or element.role not in _WITH_VALUE:
+            return element
+        if text:
+            element.value = (self._value(pointer) or self._text(pointer))[:MAX_TEXT]
+        elif element.role != "document" and not windows.is_multiline_edit(pointer.CachedNativeWindowHandle or 0):
+            element.value = self._value(pointer)[:MAX_VALUE]
         return element
 
     def element_at(self, x: int, y: int, window: WindowInfo) -> Element | None:
@@ -362,21 +401,24 @@ class Uia:
         hwnd, frame = layer
         with _readable(f'The window "{window.title}"'):
             try:
-                found = self._api.ElementFromHandle(hwnd).FindAllBuildCache(_DESCENDANTS, condition, self._cache)
+                found = self._find_all(self._api.ElementFromHandle(hwnd), condition, self._cache, window)
             except COMError as e:
                 if _code(e) in _GONE:  # a menu that just closed
                     return []
                 raise
-            count = min(found.Length, MAX_ELEMENTS) if found else 0
-            elements = [self._element(found.GetElement(i), window.title, window.app) for i in range(count)]
-        return visible(elements, frame)
+        return visible(found, frame)
 
-    def _element(self, pointer: Any, window: str, app: str) -> Element:
+    def _find_all(self, root: Any, condition: Any, cache: Any, window: WindowInfo) -> list[Element]:
+        found = root.FindAllBuildCache(_DESCENDANTS, condition, cache)
+        count = min(found.Length, MAX_ELEMENTS) if found else 0
+        return [self._element(found.GetElement(i), window.title, window.app) for i in range(count)]
+
+    def _element(self, pointer: Any, window: str, app: str, with_value: bool = True) -> Element:
         """Only reads cached values, so this never waits for the other program."""
         r = pointer.CachedBoundingRectangle
         role = ROLES.get(pointer.CachedControlType, "custom")
         password = bool(pointer.CachedIsPassword)
-        value = pointer.GetCachedPropertyValue(_VALUE) if role in _WITH_VALUE and not password else ""
+        value = pointer.GetCachedPropertyValue(_VALUE) if with_value and role in _WITH_VALUE and not password else ""
         return Element(
             role=role,
             name=(pointer.CachedName or "").strip(),
@@ -387,9 +429,16 @@ class Uia:
             enabled=bool(pointer.CachedIsEnabled),
             focused=bool(pointer.CachedHasKeyboardFocus),
             password=password,
-            value=value if isinstance(value, str) else "",
+            value=value[:MAX_VALUE] if isinstance(value, str) else "",
             handle=pointer,
         )
+
+    def _value(self, pointer: Any) -> str:
+        try:
+            value = pointer.GetCurrentPropertyValue(_VALUE)
+        except COMError:
+            return ""
+        return value if isinstance(value, str) else ""
 
     def _text(self, pointer: Any) -> str:
         """The text of an editor that has no value, such as the Notepad of Windows 11."""
@@ -466,17 +515,15 @@ class Uia:
                     return True
                 raise
 
-    def set_value(self, element: Element, text: str, allowed: Callable[[int], bool]) -> bool:
-        """Replace the whole text in one call. False when the field cannot do that or did not take it.
-
-        `allowed` gets the window handle of the field, 0 when it has none.
-        """
+    def set_value(self, element: Element, text: str) -> bool:
+        """Replace the whole text in one call. False when the field cannot do that or did not take it."""
         with _readable(label(element)):
             pointer = element.handle.BuildUpdatedCache(self._click_cache)
             pattern = self._pattern(pointer.GetCachedPattern, "Value")
             if not pattern or pointer.GetCachedPropertyValue(_READ_ONLY):
                 return False
-            if not allowed(pointer.CachedNativeWindowHandle or 0):
+            # It clears the "changed" mark of a classic editor, and Notepad would then close without saving.
+            if windows.is_multiline_edit(pointer.CachedNativeWindowHandle or 0):
                 return False
             return self._run(lambda: pattern.SetValue(text)) and same_text(pattern.CurrentValue or "", text)
 

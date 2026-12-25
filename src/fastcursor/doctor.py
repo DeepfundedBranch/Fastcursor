@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import ctypes
 import os
 import platform
 import sys
@@ -81,7 +80,9 @@ def _games(settings: Settings, desktop: Desktop) -> Iterator[Check]:
 
 
 def _scaling(settings: Settings, desktop: Desktop) -> Iterator[Check]:
-    if _per_monitor_aware():
+    from .win import screen
+
+    if screen.per_monitor_aware():
         yield Check(OK, "Scaling", "per monitor. fastcursor works with real pixels.")
     else:
         yield Check(FAIL, "Scaling", "Windows gives scaled coordinates, so clicks can miss. "
@@ -89,14 +90,6 @@ def _scaling(settings: Settings, desktop: Desktop) -> Iterator[Check]:
     for number, m in enumerate(desktop.monitors(), 1):
         size, place = f"{m.rect.width}x{m.rect.height}", f"at {m.rect.left}, {m.rect.top}"
         yield Check(OK, f"Monitor {number}", f"{size}, scale {m.scale:.0%}, {place}{', main' if m.primary else ''}")
-
-
-def _per_monitor_aware() -> bool:
-    """Asks Windows itself, because `win/` cannot see it when a compatibility setting overrides its request."""
-    user32 = ctypes.WinDLL("user32")
-    user32.GetThreadDpiAwarenessContext.restype = ctypes.c_void_p
-    context = ctypes.c_void_p(user32.GetThreadDpiAwarenessContext())
-    return user32.GetAwarenessFromDpiAwarenessContext(context) == 2
 
 
 def _hotkeys(settings: Settings, desktop: Desktop) -> Iterator[Check]:
