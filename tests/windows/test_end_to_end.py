@@ -210,7 +210,7 @@ class Player:
 
     def text(self) -> str:
         """What the editor in front holds."""
-        focused = self.desktop.focused()
+        focused = self.desktop._focused_text()  # focused() leaves out long texts, because every key press asks it
         return same_lines(focused.value) if focused else ""
 
     def wait_for_text(self, text: str) -> None:

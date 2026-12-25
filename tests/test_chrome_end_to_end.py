@@ -338,6 +338,9 @@ def test_a_repaired_route_replaces_the_broken_one(world, site):
     world.claude_says("click {Now live: ravel!}\ndone")
     world.ui.form = RouteForm(SEARCH_ROUTE.name, SEARCH_ROUTE.template, {"query": "ravel"})
     assert world.run("search ravel on minitube").outcome == "done"
+    end = time.monotonic() + 5  # the form has its own thread
+    while world.store.routes[0].steps == SEARCH_ROUTE.steps and time.monotonic() < end:
+        time.sleep(0.005)
     assert [r.path for r in world.store.routes] == [str(file)]
 
     site.events.clear()

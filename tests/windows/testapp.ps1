@@ -1,6 +1,6 @@
 # The window that test_uia.py and test_desktop.py act on. Every action goes to stdout and into the label "log".
 # With -CoverX and -CoverY it is only a small window that stays above all others, with its middle at that point.
-param([int]$CoverX = -1, [int]$CoverY = -1)
+param([int]$CoverX = -1, [int]$CoverY = -1, [int]$CoverWidth = 120)
 
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
@@ -31,7 +31,7 @@ if ($CoverX -ge 0) {
     $form.Text = 'Cover'
     $form.FormBorderStyle = 'None'
     $form.TopMost = $true
-    $form.SetBounds($CoverX - 60, $CoverY - 30, 120, 60)
+    $form.SetBounds($CoverX - $CoverWidth / 2, $CoverY - 40, $CoverWidth, 80)
     $form.Add_Shown({ Write-Log 'ready' })
     [System.Windows.Forms.Application]::Run($form)
     exit

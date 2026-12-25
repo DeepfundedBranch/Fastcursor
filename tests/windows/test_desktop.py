@@ -55,17 +55,29 @@ def test_click_a_point_of_the_window(desktop, testapp):
     assert testapp.logged("click Left")
 
 
-def test_no_click_goes_to_a_window_that_covers_the_target(desktop, testapp, start_testapp):
+def test_a_click_on_a_covered_target(desktop, testapp, start_testapp):
+    """It goes to the part that is visible, and never to the other window."""
     pad = testapp.find(id="pad")
     x, y = pad.rect.center
-    cover = start_testapp("-CoverX", str(x), "-CoverY", str(y))
+
+    def cover(width):
+        return start_testapp("-CoverX", str(x), "-CoverY", str(y), "-CoverWidth", str(width))
+
+    half = cover(pad.rect.width // 2)
+    try:
+        testapp.to_front()
+        desktop.click(pad, "right")
+        assert testapp.logged("click Right")
+    finally:
+        half.end()
+    whole = cover(pad.rect.width + 40)
     try:
         testapp.to_front()
         with pytest.raises(ActionFailed, match="Cover"):
             desktop.click(pad, "right")
         assert not testapp.logged("click Right", 0.3)
     finally:
-        cover.end()
+        whole.end()
 
 
 def test_scroll(desktop, testapp, show):
