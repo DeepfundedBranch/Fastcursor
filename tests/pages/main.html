@@ -19,6 +19,7 @@
   <button aria-label="Close" onclick="log('close')">x</button>
   <button aria-labelledby="part1 part2">y</button><span id="part1">Send</span> <span id="part2">message</span>
   <button id="count" onclick="log('click ' + event.detail)" oncontextmenu="log('right'); return false"
+    onmousedown="if (event.button === 1) event.preventDefault() /* no automatic scrolling on Windows */"
     onauxclick="if (event.button === 1) log('middle')">Counter</button>
   <a href="second.html">Second page</a>
   <a href="second.html" target="_blank">New tab</a>

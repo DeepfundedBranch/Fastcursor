@@ -88,8 +88,9 @@ def test_no_click_outside_of_all_screens():
 
 def test_wheel(window):
     sent.wheel("down", 3, *window.center("button"))
-    state = window.until(lambda s: len([e for e in s["log"] if e[0] == "wheel"]) >= 3)
-    assert [e for e in state["log"] if e[0] == "wheel"] == [["wheel", -120]] * 3, state["log"]
+    # Tk can put steps that arrive together into one event.
+    state = window.until(lambda s: sum(e[1] for e in s["log"] if e[0] == "wheel") == -360)
+    assert sum(e[1] for e in state["log"] if e[0] == "wheel") == -360, state["log"]
 
 
 @pytest.fixture

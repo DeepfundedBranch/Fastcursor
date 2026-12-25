@@ -696,11 +696,11 @@ def test_the_box_adapts_to_the_monitor_with_the_pointer(run, monkeypatch):
 def test_windows_get_their_styles_and_the_keyboard_goes_back(run):
     def body(rig):
         rig.ask(rig.ui.edit_route, "", "", [], [])  # some window that has the keyboard
-        assert win_style.foreground() == rig.dialog.handle
+        assert win_style.foreground() == rig.form.handle
         rig.ui.status(Status(state="running"))
         rig.ui.set_recording(True, None)
         rig.tk(lambda: None)
-        assert win_style.foreground() == rig.dialog.handle
+        assert win_style.foreground() == rig.form.handle
         for quiet in (rig.panel, rig.sign):
             style = win_style._get_long(quiet.handle, win_style.GWL_EXSTYLE)
             assert style & win_style.WS_EX_NOACTIVATE and style & win_style.WS_EX_TOOLWINDOW
@@ -712,7 +712,7 @@ def test_windows_get_their_styles_and_the_keyboard_goes_back(run):
         rig.tk(lambda: None)
         assert win_style.foreground() == rig.box.handle
         rig.tk(rig.box.hide)
-        assert win_style.foreground() == rig.dialog.handle
+        assert win_style.foreground() == rig.form.handle
 
     run(body)
 

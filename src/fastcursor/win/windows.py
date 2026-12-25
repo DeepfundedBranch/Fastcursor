@@ -163,7 +163,8 @@ def _not_ours(hwnd: int) -> WindowInfo | None:
 
 def app_windows() -> list[WindowInfo]:
     """What Alt+Tab shows, most recent first. Not our own windows."""
-    return [info(hwnd) for hwnd in _top_level() if _in_alt_tab(hwnd)]
+    front = foreground_handle()  # a window that is always on top would come before it
+    return [info(hwnd) for hwnd in sorted(_top_level(), key=lambda hwnd: hwnd != front) if _in_alt_tab(hwnd)]
 
 
 def popups(front: int) -> list[int]:

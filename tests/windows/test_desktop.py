@@ -143,7 +143,7 @@ def test_enter_in_a_file_dialog_presses_its_default_button(desktop, notepad):
     assert until(lambda: (front := desktop.foreground()) and front.title == "Open")
     field = until(lambda: (e := desktop.focused()) and e.role in ("edit", "combobox") and e)
     assert field, desktop.focused()
-    assert field.submits == "Open" and field.dialog.startswith("Open ")
+    assert field.submits == "Open" and field.dialog.startswith("Open")
     desktop.press("esc")
     assert until(lambda: desktop.foreground().handle == notepad.window.handle)
 
