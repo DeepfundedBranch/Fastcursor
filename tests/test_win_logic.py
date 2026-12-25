@@ -164,9 +164,11 @@ def make(monkeypatch):
             if menu:
                 trees = {MENU: Node("menu", children=menu), **trees}
             program = Program(trees)
+            program.menu_open = True
             monkeypatch.setattr(uia, "_connect", lambda: (SimpleNamespace(**_INTERFACES), program))
             facts = {"is_multiline_edit": lambda hwnd: hwnd == MULTILINE, "default_button": lambda hwnd: "Save",
-                     "is_button": windows.is_button, "press_button": windows.press_button}  # fmt: skip
+                     "is_button": windows.is_button, "press_button": windows.press_button,
+                     "is_open": lambda hwnd: hwnd != MENU or program.menu_open}  # fmt: skip
             monkeypatch.setattr(uia, "windows", SimpleNamespace(**facts))
             return uia.Uia(pool, lambda: program.focus), [(hwnd, FRAME) for hwnd in trees]
 
@@ -393,6 +395,39 @@ def test_refresh(make):
         node.error = com_error(code)
         with pytest.raises(NotAnswering, match="does not answer"):
             reader.refresh(found)
+
+
+def test_a_menu_that_closes_while_it_is_read(make):
+    reader, layers = make(Node("button", "A"), menu=[Node("menuitem", "Copy")])
+    program, element_of = reader._api, reader._api.ElementFromHandle
+
+    def closing(hwnd):
+        if hwnd == MENU:
+            raise com_error(uia._TIMEOUT)
+        return element_of(hwnd)
+
+    program.ElementFromHandle = closing
+    with pytest.raises(NotAnswering):
+        reader.elements(WINDOW, layers)
+    program.menu_open = False
+    assert [e.name for e in reader.elements(WINDOW, layers)] == ["A"]
+
+
+def test_reading_a_busy_window_is_tried_again(pc, monkeypatch):
+    answers = iter([NotAnswering("busy"), NotAnswering("busy"), ["ready"]])
+
+    def read(*_):
+        if isinstance(answer := next(answers), Exception):
+            raise answer
+        return answer
+
+    pc.fake.elements = read
+    monkeypatch.setattr(desktop, "_is_chromium", lambda window: False)
+    assert pc.elements() == ["ready"]
+    pc.fake.elements = lambda *_: (_ for _ in ()).throw(NotAnswering("busy"))
+    monkeypatch.setattr(desktop, "ANSWER_S", 0.05)
+    with pytest.raises(NotAnswering):
+        pc.elements()
 
 
 def test_a_busy_program_is_not_the_same_as_no_focus(make):

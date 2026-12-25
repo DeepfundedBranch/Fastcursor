@@ -329,7 +329,11 @@ def _press_risk(element: Element | None, window: WindowInfo | None, source: str)
 
 def _submit_risk(element: Element | None, window: WindowInfo | None) -> str | None:
     """Enter in a field presses the default button of its form or dialog."""
-    return _button_risk(_clean(element.submits), element, window) if element and element.submits else None
+    if element is None or element.role in BUTTONS:
+        return None
+    # Not every program says which button that is. Then it can be the one that confirms.
+    name = element.submits or ("OK" if element.dialog and element.surface != CHROME else "")
+    return _button_risk(_clean(name), element, window) if name else None
 
 
 def _text_risk(text: str, element: Element | None, window: WindowInfo | None, url: str, source: str) -> str | None:

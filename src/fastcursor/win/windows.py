@@ -117,6 +117,10 @@ def is_multiline_edit(hwnd: int) -> bool:
     return "edit" in class_name(hwnd).lower() and bool(GetWindowLongW(hwnd, GWL_STYLE) & ES_MULTILINE)
 
 
+def is_open(hwnd: int) -> bool:
+    return bool(IsWindowVisible(hwnd))
+
+
 def is_button(hwnd: int) -> bool:
     """A push button that is a window of its own: a classic one or one of Windows Forms."""
     name = class_name(hwnd).lower() if hwnd else ""

@@ -82,7 +82,8 @@ _FAIL, _NOT_ENABLED, _NOT_AVAILABLE, _TIMEOUT = 0x80004005, 0x80040200, 0x800402
 _GONE = {_NOT_AVAILABLE, 0x800706BA, 0x800706BE, 0x80010007, 0x80010012, 0x80010108}  # or its program ended
 _UNSUPPORTED = {0x80040204, 0x80131509, 0x80004001}  # not supported, invalid operation, not implemented
 
-CONNECT_MS, CALL_MS = 2000, 2000
+# The first is the limit for finding a window. One that is busy or just closes gives no answer, so ask it again soon.
+CONNECT_MS, CALL_MS = 500, 2000
 FOCUS_S = 0.3
 MAX_ELEMENTS = 2000  # per window. Nobody can use more, and reading them takes time.
 MAX_TEXT, MAX_VALUE, MAX_DIALOG = 100_000, 4000, 300  # characters
@@ -411,7 +412,8 @@ class Uia:
             try:
                 found = self._find_all(self._api.ElementFromHandle(hwnd), condition, self._cache, window)
             except COMError as e:
-                if _code(e) in _GONE:  # a menu that just closed
+                closed = _code(e) in _GONE or (hwnd != window.handle and not windows.is_open(hwnd))
+                if closed:  # a menu, just now
                     return []
                 raise
         return visible(found, frame)

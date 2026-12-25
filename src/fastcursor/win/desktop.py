@@ -7,7 +7,7 @@ from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any
 
-from ..errors import ActionFailed, Blocked, TargetNotFound
+from ..errors import ActionFailed, Blocked, NotAnswering, TargetNotFound
 from ..interfaces import Browser
 from ..model import WINDOWS, AppEntry, Element, Monitor, RecordedEvent, Target, WindowInfo
 from . import apps, processes, screen, windows
@@ -19,6 +19,7 @@ from .uia import FIELDS, ITEMS, Layer, Uia, has_page, label
 
 CHROMIUM_CLASS = "Chrome_WidgetWin_"  # Electron programs too: Discord, Slack, VS Code, Spotify
 CHROMIUM_WAIT_S = 1.0
+ANSWER_S = 2.0
 MOVE_AWAY_S = 0.2
 APPS_WAIT_S = 8
 
@@ -104,7 +105,14 @@ class WindowsDesktop:
         return found
 
     def _read(self, window: WindowInfo) -> list[Element]:
-        return self.uia.elements(window, self._layers(window), windows.is_dialog(window.handle))
+        end = time.monotonic() + ANSWER_S
+        while True:
+            try:
+                return self.uia.elements(window, self._layers(window), windows.is_dialog(window.handle))
+            except NotAnswering:
+                if time.monotonic() > end:
+                    raise
+                time.sleep(0.01)
 
     def find(self, target: Target) -> Element | None:
         window = self.foreground()

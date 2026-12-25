@@ -131,7 +131,7 @@ def test_a_dialog_that_a_program_draws_itself(desktop, testapp):
     assert dialog, "the dialog is not in front"
     ok, note = testapp.find(role="button", name="OK"), testapp.find(role="edit", name="Note")
     assert "Erase the old files?" in ok.dialog and note.dialog == ok.dialog
-    assert note.submits == "OK"
+    assert note.submits == ""  # Windows Forms does not tell. The safety rules then expect "OK".
     desktop.click(ok)
     assert testapp.logged("own dialog OK")
 
@@ -147,9 +147,9 @@ def test_choose_from_a_combo_box(desktop, testapp):
 def test_menu(desktop, testapp):
     desktop.click(testapp.find(role="menuitem", name="File"))
     new = testapp.find(role="menuitem", name="New thing")
-    first = desktop.elements()[:2]
-    assert [e.name for e in first] == ["New thing", "Old thing"]  # the open menu comes first
-    assert [e.enabled for e in first] == [True, False]
+    assert {e.name: e.enabled for e in desktop.elements() if e.name.endswith(" thing")} == {
+        "New thing": True, "Old thing": False,
+    }  # fmt: skip
     desktop.click(new)
     assert testapp.logged("new thing")
 

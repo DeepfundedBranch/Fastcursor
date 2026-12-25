@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from fastcursor.errors import NotAnswering
 from fastcursor.model import Target
 from fastcursor.win import create_desktop, windows
 
@@ -24,9 +25,14 @@ POWERSHELL = Path(os.environ.get("SystemRoot", r"C:\Windows"), r"System32\Window
 def until(condition, limit_s: float = 5.0):
     """Ask again until the answer is true. Returns the last answer in any case."""
     end = time.monotonic() + limit_s
-    while not (answer := condition()) and time.monotonic() < end:
+    while True:
+        try:
+            if (answer := condition()) or time.monotonic() > end:
+                return answer
+        except NotAnswering:  # the app asks again too
+            if time.monotonic() > end:
+                raise
         time.sleep(0.01)
-    return answer
 
 
 class Program:

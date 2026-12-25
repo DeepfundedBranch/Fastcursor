@@ -117,6 +117,14 @@ def test_other_buttons_and_the_title_of_a_dialog():
     assert ask("click", element=cookies, window=page, url="https://example.com/") is None
 
 
+def test_enter_in_a_dialog_that_does_not_tell_its_default_button():
+    assert ask("key", "enter", element("edit", "Note", dialog=DELETE_PHOTOS)).startswith("Delete?")
+    assert ask("key", "enter", element("edit", "Note", dialog="Name of the new list")) is None
+    assert ask("key", "enter", element("button", "Cancel", dialog=DELETE_PHOTOS)) is None
+    page = element("edit", "Note", dialog=DELETE_PHOTOS, surface="chrome")  # there, "" means that Enter submits nothing
+    assert ask("key", "enter", page, url="https://example.com/") is None
+
+
 def test_a_button_that_nothing_describes():
     for button in (element("button", ""), element("button", "", automation_id=":r12:")):
         assert ask("click", element=button, source="claude").startswith("Unknown target?")

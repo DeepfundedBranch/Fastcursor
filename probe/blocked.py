@@ -90,24 +90,35 @@ def notepad_menus():
     desktop.activate(window)
     time.sleep(0.5)
     from fastcursor.model import Target
-    for i in range(25):
-        times = []
-        for name in ("Edit", "Select All", None):
-            start = time.perf_counter()
+    def limited(fn):
+        end, tries, worst = time.monotonic() + 4, 0, 0.0
+        while time.monotonic() < end:
+            start, tries = time.perf_counter(), tries + 1
             try:
-                if name:
-                    found = None
-                    while not found:
-                        found = desktop.find(Target(role="menuitem", name=name))
-                    desktop.click(found)
-                else:
-                    while desktop.find(Target(role="menuitem", name="Select All")):
-                        pass
-                text = ""
+                if found := fn():
+                    return found, f"{tries} tries, longest {max(worst, (time.perf_counter() - start) * 1000):.0f}"
             except Exception as e:
-                text = f" {type(e).__name__} {e}"
-            times.append(f"{(time.perf_counter() - start) * 1000:.0f}{text}")
-        print("  notepad menu", i, times, flush=True)
+                print("     ", type(e).__name__, e, f"{(time.perf_counter() - start) * 1000:.0f} ms", flush=True)
+            worst = max(worst, (time.perf_counter() - start) * 1000)
+        return None, f"NOT in 4 s, {tries} tries, longest {worst:.0f}"
+
+    for limit in (500, 2000, 500):
+        api.ConnectionTimeout = limit
+        for i in range(6):
+            times = []
+            for name in ("Edit", "Select All"):
+                start = time.perf_counter()
+                found, how = limited(lambda: desktop.find(Target(role="menuitem", name=name)))
+                if found:
+                    how += " " + desktop.click(found)
+                times.append(f"{name}: {(time.perf_counter() - start) * 1000:.0f} ms, {how}")
+            start = time.perf_counter()
+            _, how = limited(lambda: not windows.popups(window.handle) or desktop.find(Target(role="menuitem", name="Select All")) is None)
+            times.append(f"gone: {(time.perf_counter() - start) * 1000:.0f} ms, {how}")
+            print("  notepad menu, limit", limit, times, flush=True)
+            if windows.popups(window.handle):
+                desktop.press("esc")
+                desktop.press("esc")
 
 
 def fresh_client():
@@ -181,12 +192,25 @@ def case(main, name, how):
 
 
 programs = []
+
+
+def stop():
+    print("time is over", flush=True)
+    for p in programs:
+        p.kill()
+    import os
+    os._exit(0)
+
+
+clock = threading.Timer(140, stop)
+clock.daemon = True
+clock.start()
 try:
     notepad_menus()
     programs[-1].kill()
     for title, command in {
-        "main winforms": ["powershell", "-NoProfile", "-STA", "-Command", FORMS],
-        "main wpf": ["powershell", "-NoProfile", "-STA", "-Command", WPF],
+        "main winforms": ["powershell.exe", "-NoProfile", "-STA", "-Command", FORMS],
+        "main wpf": ["powershell.exe", "-NoProfile", "-STA", "-Command", WPF],
         "main qt": [sys.executable, "-c", QT],
     }.items():
         programs.append(subprocess.Popen(command))
