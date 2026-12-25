@@ -200,7 +200,9 @@ class Executor:
         candidates = [element]
         if step.action == "click" and element is None:
             candidates = self._under_point(surface, step.target, window)
-        questions = (safety.check(step, e, window, url, source) for e in candidates or [None])
+            if surface is self._browser or not candidates:
+                candidates = [*candidates, None]  # after the known elements: something unknown can be there
+        questions = (safety.check(step, e, window, url, source) for e in candidates)
         return next(filter(None, questions), None)
 
     def _under_point(self, surface: Surface, target: Target, window: WindowInfo | None) -> list[Element]:

@@ -21,7 +21,15 @@ def test_user_settings_and_byte_order_mark(tmp_path):
     assert settings.games == {"mygame.exe"}
 
 
-@pytest.mark.parametrize("text, message", [("quiet_ms = 'x'", "quiet_ms"), ("nope = 1", "nope"), ("a = ", "not valid")])
+@pytest.mark.parametrize(
+    "text, message",
+    [
+        ("quiet_ms = 'x'", "quiet_ms"),
+        ("nope = 1", "nope"),
+        ("a = ", "not valid"),
+        ("hotkey = 'ctrl+foo'", "hotkey"),
+    ],
+)
 def test_mistakes_are_explained(tmp_path, text, message):
     (tmp_path / config.SETTINGS_FILE).write_text(text, "utf-8")
     with pytest.raises(FastcursorError, match=message):

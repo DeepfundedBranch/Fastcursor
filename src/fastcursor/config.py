@@ -8,6 +8,7 @@ import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
+from . import keys
 from .errors import FastcursorError
 
 GAMES_FILE = "protected_games.txt"
@@ -142,5 +143,10 @@ def load(data_dir: Path | None = None) -> Settings:
         if type(value) is not type(getattr(settings, key)):
             raise FastcursorError(f"{path}: {key} must be a {type(getattr(settings, key)).__name__}")
         setattr(settings, key, value)
+    for key in ("hotkey", "stop_hotkey"):
+        try:
+            keys.parse(getattr(settings, key))
+        except ValueError as e:
+            raise FastcursorError(f"{path}: {key}: {e}") from None
     settings.games = parse_games((data_dir / GAMES_FILE).read_text(encoding="utf-8-sig"))
     return settings

@@ -140,6 +140,8 @@ def check(step: Step, element: Element | None, window: WindowInfo | None, url: s
         kind = "Change system settings"
     elif step.action == "click":
         kind = _risk(element) if step.button == "left" else None
+        if element is None and source == CLAUDE:  # Claude saw it on a screenshot, the rules see nothing there
+            kind = "Unknown target"
     elif step.action == "type":
         kind = _text_risk(step.text, element, window, url)
     else:

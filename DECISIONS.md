@@ -25,6 +25,13 @@ Written while building, without asking. Each one can be changed.
   much faster than letting Claude click through the Start menu. The same safety rules apply.
 - **Fresh conversation per command.** One started session always waits in the background. After a command it is
   replaced, so old screens do not fill the context.
+- **Effort is low for all three models.** The Python SDK has no public way to change it in a running session.
+- **Calls stop at 99 %** of the 5-hour or 7-day limit when usage credits are not known to be off, and at once when a reply
+  says that credits are in use.
+- **Screenshots:** Claude can ask for one when the list is not enough, and may then click a point on it. If the app does not
+  know what is at that point, it asks you first.
+- **One undocumented switch** (`CLAUDE_CODE_DISABLE_ENVIRONMENT_INFO`) saves about 350 tokens per conversation. If it
+  disappears, requests only get longer.
 - **Paid usage** can only be excluded completely in the account: turn usage credits off at claude.ai, Settings, Usage.
   The app also stops calling Claude when the service reports the limit or paid overage.
 

@@ -230,6 +230,15 @@ def test_bare_point_on_a_risky_button_asks(make):
     assert len(rig.ui.asked) == 1
 
 
+def test_claude_asks_before_a_point_that_nothing_describes(make):
+    known = element("checkbox", "Wrap", rect=Rect(390, 140, 410, 160))
+    rig = make(screen=[known])
+    rig.step("click", Target(point=(0.5, 0.25)), source="claude")
+    assert rig.ui.asked == []
+    rig.step("click", Target(point=(0.9, 0.9)), source="claude")
+    assert [q[1] for q in rig.ui.asked] == ["Unknown target? Click a point in Notepad."]
+
+
 def test_click_without_a_target(make):
     with pytest.raises(ActionFailed, match="target"):
         make().step("click")
