@@ -503,9 +503,16 @@ def test_a_click_that_opens_a_dialog_keeps_the_program_readable(make, monkeypatc
     button.props[uia._HWND] = 5
     assert click(make, button) == "button_message" and pressed == [(5, windows.BM_CLICK, 0, 0)]
     assert button.log == []
-    item = with_patterns("menuitem", Invoke=["Invoke"])
-    item.props[uia._FRAMEWORK] = "WinForm"
-    assert click(make, item) is None and item.log == []  # so a real click has to do it
+    # None: a real click has to do it.
+    for role, framework, how in (
+        ("link", "WinForm", None), ("button", "Qt", "invoke"),
+        ("menuitem", "", None), ("menuitem", "Win32", None), ("menuitem", "Qt", None),
+        ("menuitem", "XAML", "invoke"), ("menuitem", "WPF", "invoke"), ("menuitem", "Chrome", "invoke"),
+    ):  # fmt: skip
+        item = with_patterns(role, Invoke=["Invoke"], ExpandCollapse=["Expand"])
+        item.props[uia._FRAMEWORK] = framework
+        item.props[uia._EXPANDED] = 3
+        assert (click(make, item), item.log) == (how, ["Invoke.Invoke"] if how else [])
 
 
 def test_click_does_not_wait_for_the_dialog_that_it_opened(make):

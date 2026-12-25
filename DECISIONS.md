@@ -53,6 +53,9 @@ Written while building, without asking. Each one can be changed.
   first. A program that has a window already gets 0.5 s to open a new one.
 - **Text fields of Chromium programs** (Discord, Slack, Spotify) get real key input. They ignore a text that is set
   through UI Automation, and would send nothing.
+- **Menus of classic, Windows Forms and Qt programs** get a real click. There, a click through UI Automation did not
+  open the menu, or Windows could not read the dialog that it opened. Buttons of Windows Forms get a posted message.
+- When a dialog does not tell which button Enter presses, the safety rules expect the button that confirms.
 - The list of installed programs loads at startup, and once more when a command names an unknown program.
 - **An element that Claude chose** must still have the same name, role and check mark right before the action. A label with
   a live counter counts as changed, and then Claude looks again.

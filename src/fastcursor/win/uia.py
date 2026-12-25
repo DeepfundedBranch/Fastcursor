@@ -68,8 +68,10 @@ PATTERNS = {
     "Invoke": 10000, "Value": 10002, "Scroll": 10004, "ExpandCollapse": 10005, "SelectionItem": 10010,
     "Text": 10014, "Toggle": 10015, "LegacyIAccessible": 10018,
 }  # fmt: skip
-# These programs handle a click inside the call. If that opens a dialog, UI Automation cannot read it until it closes.
-_BLOCKING = ("WinForm",)
+# Measured on Windows Server 2025: Windows Forms, and the menus of Qt, handle a click inside the call. If that opens a
+# dialog, UI Automation cannot read it until it closes. Classic menus often do not open at all, and the call hangs.
+# So use a real click there. The menus of these frameworks are fine:
+_GOOD_MENUS = ("XAML", "WPF", "Chrome")
 _CLICK_PATTERNS = ("Invoke", "SelectionItem", "Toggle", "ExpandCollapse", "LegacyIAccessible")
 _DESCENDANTS = 4
 _IGNORE_CASE = 1
@@ -483,10 +485,12 @@ class Uia:
 
     def _click_actions(self, pointer: Any, role: str) -> Iterator[tuple[str, Callable[[], None]]]:
         patterns = {name: self._pattern(pointer.GetCachedPattern, name) for name in _CLICK_PATTERNS}
-        hwnd = pointer.CachedNativeWindowHandle or 0
+        framework, hwnd = pointer.GetCachedPropertyValue(_FRAMEWORK), pointer.CachedNativeWindowHandle or 0
+        if role == "menuitem" and framework not in _GOOD_MENUS:
+            return
         if role == "button" and windows.is_button(hwnd):
             yield "button_message", lambda: windows.press_button(hwnd)
-        if pointer.GetCachedPropertyValue(_FRAMEWORK) in _BLOCKING:
+        if framework == "WinForm":
             patterns["Invoke"] = patterns["LegacyIAccessible"] = None
         if role in ITEMS and patterns["SelectionItem"]:
             yield "select", patterns["SelectionItem"].Select
