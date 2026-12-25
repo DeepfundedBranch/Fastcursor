@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import os
 import queue
+import sys
 import threading
 import time
 from pathlib import Path
@@ -86,6 +87,8 @@ class App:
         if name := self.guard.check():
             games = self.settings.data_dir / GAMES_FILE
             raise FastcursorError(f"{name} is running, so fastcursor does not start. The list is in {games}.")
+        # Python switches threads every 5 ms. Shorter turns show the command box faster while the worker is busy.
+        sys.setswitchinterval(0.0005)
         self.desktop.start()
         self.guard.start()
         self.store.load()
@@ -152,8 +155,9 @@ class App:
 
     def stop(self) -> None:
         if self._events is not None:
-            self.stop_recording()
-        self.control.stop()
+            self.stop_recording()  # and no control.stop(), which would close the save form
+        else:
+            self.control.stop()
 
     def submit(self, command: str) -> None:
         command = command.strip()

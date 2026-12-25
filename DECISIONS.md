@@ -78,6 +78,13 @@ Written while building, without asking. Each one can be changed.
 - After a question or a pause, the window and the target are checked again. If the screen changed, the step fails.
 - Logs hold the length of typed text, never the text. Files older than 30 days are deleted.
 
+## Interface
+
+- In questions, No is preselected, and keys and clicks in the first 300 ms are ignored, because you may still be typing.
+- While a command runs, the hotkey only shows a message. The box would take the focus from the program in use.
+- The panel is always on top at the bottom right. A click target below it is refused, never clicked by accident.
+- fastcursor's own hotkeys are left out of recordings. Drags are recorded as clicks.
+
 ## Tests
 
 - The Windows workflow runs only when a commit message contains `[windows]`, to save minutes.
