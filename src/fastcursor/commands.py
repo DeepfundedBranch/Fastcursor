@@ -10,7 +10,7 @@ from rapidfuzz import fuzz
 
 from . import keys, locate
 from .interfaces import Browser, Desktop
-from .model import AppEntry, Step, Target, WindowInfo
+from .model import AppEntry, Element, Step, Target, WindowInfo
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,17 +175,22 @@ def _click(m: re.Match, desktop: Desktop, browser: Browser | None) -> Direct | N
         targets.append(Target(name=role[1], role=_ROLE_WORDS[role[2].lower()]))
     elements = [e for e in _active(desktop, browser).elements() if e.enabled]
     for target in targets:
-        scores = [(locate.score(target, e), e) for e in elements]
-        top = max((s for s, _ in scores), default=0)
-        # An exact name (150 and more) wins over similar names. Similar names must have no rival at all.
-        fits = [e for s, e in scores if s >= (top if top >= 150 else locate.MIN_NAME)]
-        if fits:
-            if len(fits) > 1:
+        scores = [(s, e) for e in elements if (s := locate.score(target, e))]
+        if scores:
+            top = max(s for s, _ in scores)
+            fits = [e for s, e in scores if s == top]
+            # An exact name wins over similar names. A name with a typo must have no similar name next to it.
+            if len(fits) > 1 or (top < locate.EXACT and len(_similar_names(target.name, elements)) > 1):
                 return None
             button = "left" if kind == "double" else kind
             step = Step("click", target=locate.target_for(fits[0]), amount=2 if kind == "double" else 1, button=button)
             return _direct(step)
     return None
+
+
+def _similar_names(name: str, elements: list[Element]) -> list[Element]:
+    wanted = locate.norm(name)
+    return [e for e in elements if fuzz.ratio(wanted, locate.norm(e.name)) >= _STRONG]
 
 
 _Handler = Callable[[re.Match, Desktop, Browser | None], Direct | None]

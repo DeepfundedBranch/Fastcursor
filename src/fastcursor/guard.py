@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
@@ -11,6 +12,9 @@ from .interfaces import Desktop
 
 GAME_CHECK_S = 1.0
 POINTER_CHECK_S = 0.015
+STILL_S = 0.3  # the hand that clicked Yes or Resume has let go of the mouse
+STILL_LIMIT_S = 1.5  # a mouse that still moves after this time means: pause
+STILL_PX = 2
 
 
 class GameGuard:
@@ -59,9 +63,11 @@ class PointerGuard:
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()  # so that no check runs while suspended() changes the state
         self._suspended = False
+        self._free_until = self._free_limit = 0.0  # time.monotonic(): until then the mouse may move
 
     def __enter__(self) -> PointerGuard:
         self._desktop.reset_pointer()
+        self._free_until = 0.0
         self._done.clear()
         self._thread = threading.Thread(target=self._watch, name="pointer guard", daemon=True)
         self._thread.start()
@@ -80,18 +86,31 @@ class PointerGuard:
             yield
         finally:
             with self._lock:
-                self._desktop.reset_pointer()
+                self._let_go()
                 self._suspended = False
+
+    def _let_go(self) -> None:
+        """The user just clicked an answer. The pointer counts again when it has come to rest."""
+        self._desktop.reset_pointer()
+        self._free_until = time.monotonic() + STILL_S
+        self._free_limit = time.monotonic() + STILL_LIMIT_S
 
     def _watch(self) -> None:
         was_paused = False
         while not self._done.wait(POINTER_CHECK_S):
             with self._lock:
+                now = time.monotonic()
                 if self._control.paused:
                     was_paused = True
                 elif was_paused:
-                    self._desktop.reset_pointer()  # the mouse is where the user left it, not where we did
+                    self._let_go()
                     was_paused = False
-                elif not self._suspended and self._desktop.user_moved_pointer(self._threshold):
+                elif self._suspended:
+                    continue
+                elif now < min(self._free_until, self._free_limit):
+                    if self._desktop.user_moved_pointer(STILL_PX):
+                        self._desktop.reset_pointer()
+                        self._free_until = now + STILL_S
+                elif self._desktop.user_moved_pointer(self._threshold):
                     self._control.pause()
                     was_paused = True

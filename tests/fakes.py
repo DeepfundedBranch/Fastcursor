@@ -180,6 +180,9 @@ class FakeBrowser(FakeSurface):
     def title(self):
         return "Example"
 
+    def loading(self):
+        return False
+
     def element_at(self, x, y):
         return next((e for e in self.screen if e.rect and e.rect.contains(x, y)), None)
 

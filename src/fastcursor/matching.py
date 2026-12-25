@@ -10,21 +10,30 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import cached_property, lru_cache
-from itertools import groupby
+from itertools import groupby, pairwise
 from typing import Protocol
 
 from rapidfuzz import fuzz
 
+from . import locate
 from .model import Route, params_in
 
 _ARTICLES = {"the", "a", "an", "my", "me", "please"}
 # These carry little meaning next to a parameter: "search cats youtube". Elsewhere they do: "turn on lights".
 _LINKS = {"on", "in", "at", "for", "of"}
 _IGNORED = _ARTICLES | {"", "can", "could", "you"}
+# Pairs of usual words with one letter more, or two that changed places. They are never typos of each other.
+_REAL_WORDS = frozenset(
+    "reply replay contact contract reverse reserve create crate convert covert share shear send spend chose choose "
+    "lose loose print pint paint point start stat sign sing from form place palace plant planet trash thrash "
+    "trace trance split spilt untie unite untied united quit quiet quite chat cheat chart cart cover clover later "
+    "latter super supper desert dessert reset resent trail trial shot shoot short sport spot stop stomp step steep "
+    "price prince metal mental country county heart heat heard head coast cost coat house hose board broad angel angle "
+    "diary dairy casual causal silver sliver calm clam brand band track tack".split()
+)
 
 _SMALL_WEIGHT = 0.2
 _CLOSE_WORD = 0.72  # less similar words are different words
-_SURE_WORD = 0.82
 _MARGIN = 8  # points between a sure fuzzy match and the next route
 _CLOSE_ROUTE = 65  # a lower score is not worth a question
 _CLOSE_RANGE = 20
@@ -64,6 +73,7 @@ class _Literal:
 class _Hit:
     match: RouteMatch
     exact: bool
+    near: bool  # has every word and value, but perhaps with other spelling or order: a reason to ask
     good: bool  # may be a sure match
     used: frozenset[int]  # the command words that the template explains
 
@@ -150,6 +160,12 @@ class _Command:
             self._places[literal] = known
         return known
 
+    def is_typo(self, literal: str, at: int) -> bool:
+        """True when this word surely means the literal word: the same, or a slip that makes no other known word."""
+        word = self.words[at]
+        # By now the keys of _places are the literal words of all routes.
+        return word == literal or (word not in self._places and locate.typo(literal, word))
+
     def value(self, places: list[int]) -> str:
         """The original text from the first to the last of these words."""
         return self.text[self.spans[places[0]][0] : self.spans[places[-1]][1]]
@@ -163,12 +179,10 @@ def _similar(literal: str, word: str) -> float:
     """1 for the same word, less for a typo, 0 for another word."""
     if literal == word:
         return 1
-    if len(literal) < 4:
+    ratio = fuzz.ratio(literal, word) / 100 if len(literal) > 3 else 0
+    if ratio < _CLOSE_WORD or word in _REAL_WORDS or any(map(str.isdigit, literal + word)):
         return 0
-    if sorted(literal) == sorted(word):  # "opne": two letters changed places
-        return 0.9
-    ratio = fuzz.ratio(literal, word) / 100
-    return ratio if ratio >= _CLOSE_WORD else 0
+    return 0.9 if sorted(literal) == sorted(word) else ratio  # "opne": two letters changed places
 
 
 def match(command: str, routes: Sequence[Route], stats: Stats) -> Matches:
@@ -188,10 +202,11 @@ def match(command: str, routes: Sequence[Route], stats: Stats) -> Matches:
 
 
 def _decide(hits: list[_Hit], stats: Stats) -> Matches:
-    good = [h for h in hits if h.good]
+    # "play {song} on spotify" explains more of the command than "play {song}", so it wins. When it only comes near,
+    # nothing is sure.
+    good = [h for h in hits if h.good and not any(h.used < n.used for n in hits if n.near)]
     if good:
-        # "play {song} on spotify" explains more of the command than "play {song}", so it wins.
-        best = max((h for h in good if not any(h.used < g.used for g in good)), key=lambda h: h.rank)
+        best = max(good, key=lambda h: h.rank)
         others = [h for h in hits if h.match.route is not best.match.route]
         if best.exact:
             rivals = [h for h in others if h.exact and len(h.used) >= len(best.used)]
@@ -216,7 +231,7 @@ def _exact(route: Route, template: _Template, command: _Command) -> _Hit | None:
     values = [m.span(name) for name in m.groupdict()]
     used = (i for i, (at, _) in enumerate(command.spans) if not any(a <= at < b for a, b in values))
     found = RouteMatch(route, m.groupdict(), 100)
-    return _Hit(found, True, found.complete, frozenset(used))
+    return _Hit(found, True, found.complete, found.complete, frozenset(used))
 
 
 def _fuzzy(route: Route, template: _Template, command: _Command) -> _Hit | None:
@@ -230,21 +245,32 @@ def _fuzzy(route: Route, template: _Template, command: _Command) -> _Hit | None:
         while run and command.words[run[0]] in _LINKS:
             run = run[1:]
         if run:
-            params[missing[0]], extra, moved = command.value(run), [], True
+            params[missing[0]], extra, moved = command.value(run), [], moved + 1
     if moved and sum(not p.optional for _, p in template.literals) == 1:
         return None  # one word anywhere says nothing: "what should I play" is not "play {song}"
 
     similar = {i: command.places(template.parts[i].text)[at] for i, at in place.items()}
     left = sum(command.words[i] not in _IGNORED for run in extra for i in run)
     cover = sum(s * (_SMALL_WEIGHT if template.parts[i].optional else 1) for i, s in similar.items())
-    score = 100 * cover / (template.total + left) - 5 * moved
+    score = 100 * cover / (template.total + left) - 5 * bool(moved)
     found = RouteMatch(route, params, min(score, 99.0))
-    words_fit = all(p.optional or similar.get(i, 0) >= _SURE_WORD for i, p in template.literals)
-    return _Hit(found, False, words_fit and not left and found.complete, frozenset(place.values()))
+    near = not left and found.complete and all(p.optional or i in place for i, p in template.literals)
+    # One part can stand somewhere else: "on youtube search cats". But "from b to a" is not "from a to b".
+    order = moved < 2 and not _swapped(template, place)
+    good = near and order and all(command.is_typo(template.parts[i].text, at) for i, at in place.items())
+    return _Hit(found, False, near, good, frozenset(place.values()))
 
 
-def _place(template: _Template, command: _Command) -> tuple[dict[int, int], bool]:
-    """Give the literal words a place: part index -> word index. True when the word order is another one."""
+def _swapped(template: _Template, place: dict[int, int]) -> bool:
+    """True when literal words with no parameter between them changed their order."""
+    return any(
+        place[a] > place[b] and not any(isinstance(p, str) for p in template.parts[a:b])
+        for a, b in pairwise(sorted(place))
+    )
+
+
+def _place(template: _Template, command: _Command) -> tuple[dict[int, int], int]:
+    """Give the literal words a place: part index -> word index. Also returns how many stand out of order."""
     parts = template.parts
     needed = [(i, command.places(p.text)) for i, p in template.literals if not p.optional]
     first_value = next((i for i, p in enumerate(parts) if isinstance(p, str)), len(parts))
@@ -258,11 +284,11 @@ def _place(template: _Template, command: _Command) -> tuple[dict[int, int], bool
     for i, places in reversed(needed):
         if i > first_value and (at := next((p for p in reversed(places) if low < p < high), None)) is not None:
             place[i] = high = at
-    moved = False
+    moved = 0
     for i, places in needed:
         free = [p for p in places if p not in place.values()]
         if i not in place and len(free) == 1:
-            place[i], moved = free[0], True
+            place[i], moved = free[0], moved + 1
 
     # Small words count only next to the word that they belong to.
     small = [i for i, p in template.literals if p.optional]

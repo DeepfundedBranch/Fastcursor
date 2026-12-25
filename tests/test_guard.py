@@ -1,6 +1,7 @@
 import threading
 import time
 
+import pytest
 from fakes import FakeDesktop
 
 from fastcursor import guard
@@ -86,9 +87,42 @@ def test_resume_takes_a_new_baseline_so_it_does_not_pause_again():
         wait_for(lambda: control.paused)
         control.resume()
         wait_for(lambda: not desktop.moved)
-        time.sleep(0.04)
+        time.sleep(guard.STILL_S + 0.05)
         assert not control.paused
         desktop.moved = True
+        wait_for(lambda: control.paused)
+
+
+@pytest.mark.parametrize("answer", ["yes", "resume"])
+def test_a_hand_that_still_moves_after_an_answer_does_not_pause(answer):
+    desktop, control = FakeDesktop(), RunControl()
+    with PointerGuard(desktop, control, 12) as pointer:
+        if answer == "yes":
+            start = time.monotonic()
+            with pointer.suspended():
+                pass
+            assert time.monotonic() - start < 0.1  # the action does not wait for the hand
+        else:
+            control.pause()
+            time.sleep(0.04)
+            control.resume()
+        for _ in range(20):  # longer than STILL_S
+            desktop.moved = True
+            time.sleep(0.02)
+            assert not control.paused
+        time.sleep(guard.STILL_S + 0.05)
+        desktop.moved = True
+        wait_for(lambda: control.paused)
+
+
+def test_a_mouse_that_never_rests_pauses_in_the_end(monkeypatch):
+    monkeypatch.setattr(guard, "STILL_LIMIT_S", 0.1)
+    desktop, control = FakeDesktop(), RunControl()
+    with PointerGuard(desktop, control, 12) as pointer:
+        with pointer.suspended():
+            desktop.user_moved_pointer = lambda threshold=12: True
+        time.sleep(0.05)
+        assert not control.paused
         wait_for(lambda: control.paused)
 
 

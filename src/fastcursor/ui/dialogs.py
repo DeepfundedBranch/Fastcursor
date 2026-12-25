@@ -1,4 +1,4 @@
-"""The dialog window and the three questions it can ask. One question is open at a time, the next ones wait."""
+"""The dialog window and the three questions it can ask. Each window shows one question, the next ones wait."""
 
 from __future__ import annotations
 
@@ -29,8 +29,6 @@ PARAMETER = re.compile(r"[a-z][a-z0-9_]*")
 class Question:
     """Something to ask. `answer` stays None unless the user answers."""
 
-    outlives_stop = False  # True: a Stop from before the question opened does not close it
-
     def __init__(self) -> None:
         self.answer: object = None
         self.done = threading.Event()
@@ -44,7 +42,9 @@ class Question:
 
 
 class Dialog(Window):
-    def __init__(self, root: tk.Tk, fonts: Fonts, control: RunControl):
+    """With `control`, Stop closes the question. Without it, only the user's answer does."""
+
+    def __init__(self, root: tk.Tk, fonts: Fonts, control: RunControl | None):
         super().__init__(root, fonts, borderless=False)
         self._control = control
         self._waiting: deque[Question] = deque()
@@ -74,10 +74,10 @@ class Dialog(Window):
         self.rebuild()
         x = area.left + (area.width - self.top.winfo_reqwidth()) // 2
         y = area.top + (area.height - self.top.winfo_reqheight()) // 3
-        self._was_stopped = self._question.outlives_stop and self._control.stopped
         self.show(x, max(y, area.top), self._focus)
         self._opened = time.monotonic()
-        self._watch(self._question)
+        if self._control:
+            self._watch(self._question)
 
     def _finish(self, answer: object) -> None:
         question, self._question = self._question, None
@@ -91,11 +91,10 @@ class Dialog(Window):
         """Close the question when the user presses Stop."""
         if question is not self._question:
             return
-        if self._control.stopped and not self._was_stopped:
+        if self._control.stopped:
             self._finish(None)
-            return
-        self._was_stopped = self._control.stopped
-        self.top.after(WATCH_MS, self._watch, question)
+        else:
+            self.top.after(WATCH_MS, self._watch, question)
 
     def _key(self, event: tk.Event) -> None:
         if self._question:
@@ -231,7 +230,6 @@ class EditRoute(Question):
     """The form to save a route. The answer is a RouteForm that can be saved: a mistake must not lose a recording."""
 
     STEPS = 8
-    outlives_stop = True  # the Stop key also ends a recording, which opens this form
 
     def __init__(self, name: str, template: str, steps: list[str], typed: list[tuple[str, str]]):
         super().__init__()

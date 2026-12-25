@@ -69,7 +69,7 @@ def test_exact(command, expected, params):
         # typos
         ("serch Cats on youtbe", YOUTUBE, {"query": "Cats"}),
         ("serch how to search on youtbe", YOUTUBE, {"query": "how to search"}),
-        ("ply thriller on spotify", SPOTIFY, {"song": "thriller"}),
+        ("serach thriller on google", GOOGLE, {"query": "thriller"}),
         ("mesage Bob hi there", MESSAGE, {"person": "Bob", "text": "hi there"}),
         ("opne work mail", MAIL, {}),
         # another word order
@@ -105,10 +105,61 @@ def test_no_routes():
     assert match("play cats", [], Stats()).maybe == []
 
 
-@pytest.mark.parametrize("command", ["turn lights", "open work mail Bob", "clone my repo"])
+@pytest.mark.parametrize("command", ["turn lights", "open work mail Bob", "opem work mail", "ply thriller on spotify"])
 def test_asks_when_a_word_differs(command):
-    found = match(command, [*ALL, route("close my repo")], Stats())
+    found = match(command, ALL, Stats())
     assert found.sure is None and found.maybe
+
+
+@pytest.mark.parametrize(
+    ("command", "template"),
+    [
+        ("move files from documents to downloads", "move files from downloads to documents"),
+        ("translate english to polish", "translate polish to english"),
+        ("translate english polish", "translate polish english"),
+        ("translate hi from polish to english", "translate {text} from english to polish"),
+        ("send photos to dad from mom", "send photos to mom from dad"),
+        ("copy notes from laptop to phone", "copy {what} from phone to laptop"),
+        ("switch from dark to light mode", "switch from light to dark mode"),
+        ("message martina", "message martin"),
+        ("message martin hello", "message martina {text}"),
+        ("message marcin", "message martin"),
+        ("turn on lights", "turn on light"),
+    ],
+)
+def test_asks_when_it_could_mean_something_else(command, template):
+    found = match(command, [route(template)], Stats())
+    assert found.sure is None and found.maybe
+
+
+@pytest.mark.parametrize(
+    ("command", "template"),
+    [
+        ("delete backup 202512", "delete backup 202511"),
+        ("open invoice 20252", "open invoice 20251"),
+        ("transfer 10000 to savings", "transfer 1000 to savings"),
+        ("reply hello there", "replay {song}"),
+        ("replay despacito", "reply {text}"),
+        ("contact Bob about lunch", "contract {person} about {topic}"),
+        ("clone my repo", "close my repo"),
+        ("unmute bob", "mute bob"),
+        ("undelete old logs", "delete old logs"),
+        ("don't send invoice", "send invoice"),
+        ("what is the best youtube search", "search {query} on youtube"),
+    ],
+)
+def test_never_sure_of_another_command(command, template):
+    assert match(command, [route(template)], Stats()).sure is None
+
+
+def test_a_word_of_another_route_is_not_a_typo():
+    routes = [route("message marina {text}"), route("call martina")]
+    assert match("message martina hi", routes, Stats()).sure is None
+
+
+def test_another_number_leaves_the_general_route_sure():
+    routes = [route("delete backup {n}"), route("delete backup 202511")]
+    assert sure("delete backup 202512", routes).params == {"n": "202512"}
 
 
 def test_two_routes_that_tie_are_never_sure():
@@ -120,8 +171,9 @@ def test_two_routes_that_tie_are_never_sure():
     assert found.sure is None and len(found.maybe) == 2
 
 
-def test_asks_when_a_general_route_is_exact_but_a_specific_one_has_a_typo():
-    found = match("play thriller on spotfy", ALL, Stats())
+@pytest.mark.parametrize("command", ["play thriller on spotfy", "play thriller on spotifu"])
+def test_asks_when_a_general_route_is_exact_but_a_specific_one_has_a_typo(command):
+    found = match(command, ALL, Stats())
     assert found.sure is None
     assert {m.route.name for m in found.maybe} == {PLAY.name, SPOTIFY.name}
 

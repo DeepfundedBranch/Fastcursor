@@ -62,11 +62,7 @@ class Executor:
 
     def active(self) -> Surface:
         """The page when the dedicated Chrome is in front, else the desktop."""
-        if self._browser and self._browser.running():
-            front, pid = self._desktop.foreground(), self._browser.pid()
-            if front and pid and front.pid == pid:
-                return self._browser
-        return self._desktop
+        return self._browser if self._is_browser(self._desktop.foreground()) else self._desktop
 
     @contextmanager
     def session(self) -> Iterator[None]:
@@ -81,9 +77,15 @@ class Executor:
         finally:
             self._in_session = False
 
-    def run_step(self, step: Step, element: Element | None = None, source: str = "route") -> StepResult:
-        """Run one step. Raises a FastcursorError when it fails."""
-        result, error = self._attempt(step, element, source)
+    def run_step(
+        self, step: Step, element: Element | None = None, source: str = "route", window: WindowInfo | None = None
+    ) -> StepResult:
+        """Run one step. Raises a FastcursorError when it fails.
+
+        `window` is the window that the step was decided for. A step without a target fails when another one is in
+        front.
+        """
+        result, error = self._attempt(step, element, source, window)
         self._log.write(source, result)
         if error:
             raise error
@@ -121,15 +123,18 @@ class Executor:
 
     # One step
 
-    def _attempt(self, step: Step, element: Element | None, source: str) -> tuple[StepResult, FastcursorError | None]:
+    def _attempt(
+        self, step: Step, element: Element | None, source: str, window: WindowInfo | None = None
+    ) -> tuple[StepResult, FastcursorError | None]:
         if element and not step.target:
             step = replace(step, target=locate.target_for(element))
         result = StepResult(step, ok=False)
         start, error = time.perf_counter(), None
         try:
             with self.session():
-                for part in _split_keys(step):
-                    result.method = self._perform(part, element, source, result.ms)
+                for part in _parts(step, element):
+                    result.method = self._perform(part, element, source, window, result.ms)
+                    window = self._window  # the rest of a text belongs to the same window
             result.ok = True
         except FastcursorError as e:
             error = e
@@ -140,42 +145,54 @@ class Executor:
         result.ms["total"] = _ms(start)
         return result, error
 
-    def _perform(self, step: Step, element: Element | None, source: str, ms: dict[str, float]) -> str:
+    def _perform(
+        self, step: Step, element: Element | None, source: str, window: WindowInfo | None, ms: dict[str, float]
+    ) -> str:
         with _timed(ms, "guard"):
-            paused = self.control.checkpoint()
+            paused = bool(self.control.checkpoint())
             self._guard()
             _validate(step)
-            if step.action not in NO_WINDOW:
-                self._keep_window(step, bool(paused))
-            if front := self._desktop.foreground():
+            front = self._desktop.foreground()
+            if not step.target and step.action not in NO_WINDOW:
+                front = self._right_window(front, window, paused)
+            if front:
                 self._check_window(front)
         with _timed(ms, "find"):
-            surface = self._surface(step)
+            surface = self._surface(step, front)
             element = self._find(surface, step, element)
         with _timed(ms, "confirm"):
-            window = self._desktop.foreground()
-            question = self._question(surface, step, element, source, window)
+            if step.target or (surface is self._browser and not self._is_browser(front)):
+                front = self._desktop.foreground()  # finding the element can have changed it
+            question = self._question(surface, step, element, source, front)
             if question:
-                self._ask(question, step)
-            if self.control.checkpoint() or question:  # time passed, so the screen can be another one
-                element = self._recheck(surface, step, element, window, source, question)
+                self.ask(question, step.text if step.action == "type" else "")
+            again = bool(question)
+            # A question, a pause and also the check after them take time. The last thing before the action is this look
+            # at Stop and Pause.
+            while self.control.checkpoint() or again:
+                element, again = self._recheck(surface, step, element, front, source, question), False
         with _timed(ms, "act"):
             surface.mark()
             method = self._act(surface, step, element)
-        with _timed(ms, "settle"):
-            self._settle(surface)
+        if step.action != "wait_for" and not (step.action == "key" and normal(step.text) in safety.MEDIA_KEYS):
+            with _timed(ms, "settle"):
+                self._settle(surface)
         self._window = self._desktop.foreground()
         return method
 
-    def _keep_window(self, step: Step, paused: bool) -> None:
+    def _right_window(self, front: WindowInfo | None, decided: WindowInfo | None, paused: bool) -> WindowInfo:
         """A step without a target acts on the window in front, so make sure that it is the right one."""
-        in_front = self._until(self._other_program_in_front, self._limit)
-        if step.target:
-            return  # _find looks for the window
-        if not in_front:
-            raise ActionFailed("No other program is in front.")
-        if paused and self._window and not self._activate(self._window):  # the user can have clicked elsewhere
-            raise ActionFailed(f'"{self._window.title}" is not in front any more.')
+        if not _is_other_program(front):  # for a moment after the command box closes
+            front = self._until(self._other_program_in_front, self._limit)
+            if not front:
+                raise ActionFailed("No other program is in front.")
+        wanted = decided or (self._window if paused else None)
+        if wanted and paused and front.handle != wanted.handle:  # the user clicked elsewhere during the pause
+            self._activate(wanted)
+            front = self._desktop.foreground()
+        if wanted and (not front or front.handle != wanted.handle):
+            raise ActionFailed("Another window came to the front.")
+        return front
 
     def _guard(self) -> None:
         if running := self._settings.games & self._desktop.running_processes():
@@ -195,15 +212,27 @@ class Executor:
         self, surface: Surface, step: Step, element: Element | None, source: str, window: WindowInfo | None
     ) -> str | None:
         url = ""
-        if step.action in ("click", "type", "key") and self._browser and self._browser in (surface, self.active()):
+        if step.action in ("click", "type", "key") and (surface is self._browser or self._is_browser(window)):
             url = self._browser.url()
-        candidates = [element]
-        if step.action == "click" and element is None:
-            candidates = self._under_point(surface, step.target, window)
-            if surface is self._browser or not candidates:
-                candidates = [*candidates, None]  # after the known elements: something unknown can be there
-        questions = (safety.check(step, e, window, url, source) for e in candidates)
+        questions = (safety.check(step, e, window, url, source) for e in self._hits(surface, step, element, window))
         return next(filter(None, questions), None)
+
+    def _hits(
+        self, surface: Surface, step: Step, element: Element | None, window: WindowInfo | None
+    ) -> list[Element | None]:
+        """Everything on the screen that the step can hit. The rules look at all of it."""
+        if step.action not in ("click", "type", "key"):
+            return [element]
+        if step.action == "click" and element is None:
+            known = self._under_point(surface, step.target, window)
+            # Something unknown can be there too, after the known elements.
+            return [*known, None] if surface is self._browser or not known else known
+        if element and element.role in safety.BUTTONS and not safety.label(element) and element.rect:
+            inside = [e for e in surface.elements() if e.rect and element.rect.contains(*e.rect.center)]
+            return [*(e for e in inside if safety.label(e)), element]
+        if element and element.role in ("menu", "menuitem") and step.action == "key" and not safety.presses(step.text):
+            return [element, *(e for e in surface.elements() if e.role == "menuitem")]  # a letter chooses one of them
+        return [element]
 
     def _under_point(self, surface: Surface, target: Target, window: WindowInfo | None) -> list[Element]:
         """What a click at a bare point can hit. On a page the pixels are unknown, so everything visible counts."""
@@ -214,9 +243,10 @@ class Executor:
         y = int(window.rect.top + target.point[1] * window.rect.height)
         return [e for e in elements if e.rect is None or e.rect.contains(x, y)]
 
-    def _ask(self, question: str, step: Step) -> None:
+    def ask(self, question: str, detail: str = "") -> None:
+        """Raises Declined when the user says No. The mouse is free to answer."""
         with self._pointer.suspended():
-            yes = self._ui.confirm(question, step.text if step.action == "type" else "")
+            yes = self._ui.confirm(question, detail)
         if self.control.stopped:
             raise Stopped("Stopped.")
         if not yes:
@@ -235,7 +265,10 @@ class Executor:
         self._guard()
         if step.action in NO_WINDOW:
             return element
-        if window and not self._activate(window):
+        if window:
+            self._activate(window)
+        front = self._desktop.foreground()
+        if window and (not front or front.handle != window.handle):
             raise ActionFailed(f'"{window.title}" is not in front any more.')
         if step.action == "key":
             element = self._focused(surface, step)
@@ -243,38 +276,49 @@ class Executor:
             element = surface.refresh(element)
             if element is None:
                 raise TargetNotFound(f"{step.target.describe() if step.target else 'The field'} is gone.")
-        if self._question(surface, step, element, source, self._desktop.foreground()) != question:
+        if self._question(surface, step, element, source, front) != question:
             raise ActionFailed("The screen changed in the meantime.")
         return element
 
     # Finding
 
-    def _surface(self, step: Step) -> Surface:
+    def _surface(self, step: Step, front: WindowInfo | None) -> Surface:
         if step.action in ("open_app", "switch_window", "window"):
             return self._desktop
         name = step.target.surface if step.target else step.surface
         if step.action != "navigate" and name != CHROME:
-            return self._desktop if name else self.active()
+            return self._browser if not name and self._is_browser(front) else self._desktop
         if not self._browser:
             raise ActionFailed("The dedicated Chrome is not available.")
-        self._start_browser()
+        if not self._is_browser(front):
+            self._start_browser()
         return self._browser
 
-    def _other_program_in_front(self) -> bool:
-        """False for a moment after the command box closes. Text must not go to our own window."""
+    def _is_browser(self, window: WindowInfo | None) -> bool:
+        """True for a window of the dedicated Chrome."""
+        browser = self._browser
+        return bool(browser and window and browser.running() and window.pid == browser.pid() != 0)
+
+    def _other_program_in_front(self) -> WindowInfo | None:
         front = self._desktop.foreground()
-        return front is not None and front.pid != os.getpid()
+        return front if _is_other_program(front) else None
 
     def _start_browser(self) -> None:
         """Connected and in front: the user sees what happens, and Chrome does not slow down a hidden page."""
         if not self._browser.running():
             self._browser.start()
-        if self.active() is not self._browser and (pid := self._browser.pid()):
+        if pid := self._browser.pid():
             if window := next((w for w in self._desktop.windows() if w.pid == pid), None):
                 self._activate(window)
 
     def _focused(self, surface: Surface, step: Step) -> Element | None:
-        return None if step.action == "key" and safety.is_global(step.text) else surface.focused()
+        if step.action == "key" and safety.is_global(step.text):
+            return None
+        found = surface.focused()
+        if found is None and step.action == "key" and safety.presses(step.text):
+            self.control.wait(POLL_S)  # the focus is on its way after a change of the page
+            found = surface.focused()
+        return found
 
     def _find(self, surface: Surface, step: Step, element: Element | None) -> Element | None:
         """The element to act on, once it is there and enabled. None when the step needs none."""
@@ -286,7 +330,7 @@ class Executor:
         if not target or step.action in NO_WINDOW or step.action == "window":
             return None
 
-        point_only = step.action != "wait_for" and target.point and not (target.name or target.automation_id)
+        point_only = step.action != "wait_for" and _is_point(target)
         tried: set[int] = set()
         seen: Element | None = None
 
@@ -359,7 +403,6 @@ class Executor:
     # Actions
 
     def _act(self, surface: Surface, step: Step, element: Element | None) -> str:
-        point = step.target.point if step.target and not element else None
         match step.action:
             case "open_app":
                 return self._open_app(step.text)
@@ -372,10 +415,8 @@ class Executor:
             case "click" if element:
                 return surface.click(element, step.button, step.amount)
             case "click":
-                return surface.click_point(point, step.button, step.amount)
+                return surface.click_point(step.target.point, step.button, step.amount)
             case "type":
-                if point:
-                    surface.click_point(point)
                 return surface.type_text(step.text, element, step.replace)
             case "key":
                 return self._press(surface, normal(step.text))
@@ -449,14 +490,31 @@ def _validate(step: Step) -> None:
             raise ActionFailed(f"{step.text!r} is not a window command.")
 
 
-def _split_keys(step: Step) -> list[Step]:
-    """Tab and a final Enter in a text move the focus or send, so they become key presses with their own checks."""
-    text = step.text.rstrip("\r\n")
-    if step.action != "type" or (text == step.text and "\t" not in text):
+def _is_other_program(window: WindowInfo | None) -> bool:
+    """Text must not go to our own window."""
+    return window is not None and window.pid != os.getpid()
+
+
+def _is_point(target: Target | None) -> bool:
+    return target is not None and target.point is not None and not (target.name or target.automation_id)
+
+
+def _parts(step: Step, element: Element | None) -> list[Step]:
+    """Typing can hold a click at a bare point, and keys that move the focus or send: Tab and a final Enter.
+
+    Each part becomes a step with its own checks. With an `element` there is no need to click at a point.
+    """
+    if step.action != "type":
         return [step]
     surface = step.target.surface if step.target else step.surface
+    parts = []
+    if _is_point(step.target) and not element:
+        parts.append(Step("click", step.target))
+        step = replace(step, target=None, surface=surface)
+    text = step.text.rstrip("\r\n")
     first, *rest = text.split("\t")
-    parts = [replace(step, text=first)] if first or step.target or step.replace else []
+    if first or step.target or step.replace:
+        parts.append(replace(step, text=first))
     for part in rest:
         parts.append(Step("key", text="tab", surface=surface))
         if part:

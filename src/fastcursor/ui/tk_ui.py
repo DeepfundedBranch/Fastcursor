@@ -44,8 +44,10 @@ class TkUI:
         self._panel = Panel(root, fonts, control)
         self._sign = RecordingSign(root, fonts)
         self._dialog = Dialog(root, fonts, control)
+        # A window of its own: the next command, its questions and its Stop must not touch an unsaved route.
+        self._form = Dialog(root, fonts, None)
         before = win_style.foreground()
-        for window in (self._box, self._panel, self._sign, self._dialog):
+        for window in (self._box, self._panel, self._sign, self._dialog, self._form):
             window.warm()
         win_style.activate(before)
         threading.Thread(target=self._wake_tk, name="tk-wake", daemon=True).start()
@@ -104,15 +106,15 @@ class TkUI:
     # UI protocol
 
     def confirm(self, question: str, detail: str = "") -> bool:
-        return not self._control.stopped and self._ask(Confirm(question, detail)) is True
+        return not self._control.stopped and self._ask(Confirm(question, detail), self._dialog) is True
 
     def choose(self, question: str, options: list[str]) -> int | None:
         if self._control.stopped or not options:
             return None
-        return self._ask(Choose(question, options))
+        return self._ask(Choose(question, options), self._dialog)
 
     def edit_route(self, name: str, template: str, steps: list[str], typed: list[tuple[str, str]]) -> RouteForm | None:
-        return self._ask(EditRoute(name, template, steps, typed))
+        return self._ask(EditRoute(name, template, steps, typed), self._form)
 
     def notify(self, text: str, error: bool = False) -> None:
         self.call(lambda: self._panel.notify(text, error))
@@ -126,12 +128,12 @@ class TkUI:
 
         self.call(show)
 
-    def _ask(self, question: Question):
+    def _ask(self, question: Question, window: Dialog):
         self._questions.add(question)
         try:
             if self._closed:  # looked at after add(), so that _release() cannot miss the question
                 return None
-            self.call(lambda: self._dialog.ask(question))
+            self.call(lambda: window.ask(question))
             if threading.get_ident() != self._thread:
                 question.done.wait()
             while not question.done.is_set():

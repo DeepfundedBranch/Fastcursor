@@ -55,9 +55,7 @@ class SingleInstance:
 class App:
     """`ui` needs the UI protocol plus show_box, set_recording, mainloop and close (see ui/tk_ui.py)."""
 
-    def __init__(
-        self, settings: Settings, desktop: Desktop, browser: Browser, backend: Backend | None, usage, make_ui
-    ):
+    def __init__(self, settings: Settings, desktop: Desktop, browser: Browser, backend: Backend | None, usage, make_ui):
         self.settings, self.desktop, self.browser, self.backend, self.usage = settings, desktop, browser, backend, usage
         self.control = RunControl()
         self.log = StepLog(settings.log_dir)
@@ -155,7 +153,7 @@ class App:
 
     def stop(self) -> None:
         if self._events is not None:
-            self.stop_recording()  # and no control.stop(), which would close the save form
+            self.stop_recording()
         else:
             self.control.stop()
 

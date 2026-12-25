@@ -21,8 +21,8 @@ def ask(action, text="", element=None, window=NOTEPAD, url="", source="route", *
     return check(Step(action, text=text, **kw), element, window, url, source)
 
 
-def click(name, role="button", **kw):
-    return ask("click", element=element(role, name), **kw)
+def click(name, role="button", dialog="", **kw):
+    return ask("click", element=element(role, name, dialog=dialog), **kw)
 
 
 # Clicks
@@ -41,7 +41,7 @@ def click(name, role="button", **kw):
         "Install or uninstall": "Install|Uninstall|Update now|Add extension|Add to Chrome|Get|Run anyway|Zainstaluj"
         "|Odinstaluj|Dodaj do Chrome|Installieren|Deinstallieren|Installer|Désinstaller|Ajouter à Chrome|Instalar"
         "|Desinstalar|Añadir a Chrome",
-        "Shut down": "Shut down|Herunterfahren",
+        "Shut down": "Shut down|Herunterfahren|Restart|Restart your PC|Uruchom ponownie|Neu starten",
     }.items(),
 )
 def test_risky_buttons_ask(kind, names):
@@ -72,10 +72,59 @@ def test_icon_button_without_a_name_is_known_by_its_id():
     assert ask("click", element=element("button", "", automation_id="btn-delete")).startswith("Delete?")
 
 
-def test_only_short_names_count_for_links_and_rows():
-    assert click("Delete account", "link")
-    assert click("How to delete a file that Windows keeps open", "link") is None
+def test_only_short_names_that_start_with_the_word_count_for_links_and_rows():
+    for name in ("Delete account", "Permanently delete", "Proceed to checkout", "Jetzt kaufen"):
+        assert click(name, "link"), name
+    assert click("Delete files that Windows keeps open", "link") is None
+    for name, role in (("How to install Linux", "link"), ("Please send invoice", "listitem")):
+        assert click(name, role) is None
     assert click("How to delete a file that Windows keeps open", "button")
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["Dele\u200bte", "Be\u00adstellen", "Ｄｅｌｅｔｅ", "Usun\u0301", "Wys\u0301lij", "Send\u200e", "Buy\u00a0now"],
+)
+def test_names_that_only_look_the_same(name):
+    assert click(name)
+    assert ask("key", "enter", element("edit", "Code", submits=name))
+
+
+DELETE_PHOTOS = "Permanently delete 214 photos?"
+
+
+@pytest.mark.parametrize(
+    "name", ["OK", "Yes", "Confirm", "Continue", "Yes, I'm sure", "Tak", "Ja", "Oui", "Sí", "Aceptar"]
+)
+def test_ok_in_a_dialog_is_as_risky_as_its_text(name):
+    assert click(name, dialog=DELETE_PHOTOS).startswith("Delete?")
+    assert click(name, dialog="Czy na pewno chcesz usunąć te pliki?").startswith("Delete?")
+    assert click(name, dialog="This cannot be undone.").startswith("Delete?")
+    assert click(name, dialog="Do you want to pay 20 zł?").startswith("Buy or subscribe?")
+    assert click(name, dialog="The file was saved.") is None
+    assert ask("key", "enter", element("button", name, dialog=DELETE_PHOTOS)).startswith("Delete?")
+
+
+def test_other_buttons_and_the_title_of_a_dialog():
+    assert click("Cancel", dialog=DELETE_PHOTOS) is None
+    dialog = {"dialog": "What do you want the computer to do?", "window": "Shut Down Windows"}
+    window = WindowInfo(1, "Shut Down Windows", "explorer.exe")
+    assert ask("click", element=element("button", "OK", **dialog), window=window).startswith("Shut down?")
+    choice = element("combobox", "", submits="OK", **dialog)
+    assert ask("key", "enter", choice, window=window).startswith("Shut down?")
+    page = WindowInfo(1, "How to delete a file - Google Chrome", "chrome.exe")
+    cookies = element("button", "OK", dialog="We use cookies.", surface="chrome")
+    assert ask("click", element=cookies, window=page, url="https://example.com/") is None
+
+
+def test_a_button_that_nothing_describes():
+    for button in (element("button", ""), element("button", "", automation_id=":r12:")):
+        assert ask("click", element=button, source="claude").startswith("Unknown target?")
+        assert ask("key", "enter", button, source="claude").startswith("Unknown target?")
+        assert ask("click", element=button) is None
+    assert ask("click", element=element("button", ""), source="claude") == (
+        "Unknown target? Click a button without a name in Notepad."
+    )
 
 
 def test_click_into_a_text_field_and_a_context_menu_do_not_ask():
@@ -95,7 +144,9 @@ def test_ctrl_enter_asks_everywhere():
                                  "whatsapp.exe", "telegram.exe", "signal.exe", "messenger.exe"])  # fmt: skip
 def test_enter_asks_in_chat_programs(app):
     assert ask("key", "enter", window=WindowInfo(1, "Chat", app)) == "Send? Press enter in Chat."
-    assert ask("key", "shift+enter", window=WindowInfo(1, "Chat", app)) is None
+    field = element("edit", "Text")
+    assert ask("key", "enter", field, window=WindowInfo(1, "Chat", app)).startswith("Send?")
+    assert ask("key", "shift+enter", field, window=WindowInfo(1, "Chat", app)) is None
 
 
 @pytest.mark.parametrize("host", ["mail.google.com", "outlook.live.com", "outlook.office.com", "web.whatsapp.com",
@@ -114,7 +165,17 @@ def test_enter_does_not_ask_on_other_sites(url):
 def test_enter_asks_in_another_browser_by_its_title():
     for title in ("Inbox (3) - Gmail - Mozilla Firefox", "Home / X - Mozilla Firefox", "WhatsApp — Mozilla Firefox"):
         assert ask("key", "enter", window=WindowInfo(1, title, "firefox.exe"))
-    assert ask("key", "enter", window=WindowInfo(1, "News - Mozilla Firefox", "firefox.exe")) is None
+    news = WindowInfo(1, "News - Mozilla Firefox", "firefox.exe")
+    assert ask("key", "enter", element("edit", "Search"), window=news) is None
+
+
+def test_enter_in_a_search_field_does_not_ask():
+    discord = WindowInfo(1, "#general - Discord", "discord.exe")
+    for name in ("Quick switcher", "Search", "Szukaj w Discordzie", "Suche"):
+        assert ask("key", "enter", element("combobox", name), window=discord) is None
+    search = element("edit", "Search Facebook")
+    assert ask("key", "enter", search, window=CHROME, url="https://www.facebook.com/") is None
+    assert ask("key", "enter", element("edit", "Message #search"), window=discord).startswith("Send?")
 
 
 def test_enter_asks_in_a_message_field_anywhere():
@@ -123,11 +184,40 @@ def test_enter_asks_in_a_message_field_anywhere():
     assert ask("key", "space", element("edit", "Send a message")) is None
 
 
-def test_enter_and_space_on_a_risky_button_ask():
-    for keys in ("enter", "space"):
-        assert ask("key", keys, element("button", "Delete")) == f'Delete? Press {keys} on button "Delete" in Notepad.'
+@pytest.mark.parametrize("keys", ["enter", "space", "shift+enter", "shift+space", "ctrl+space", "ctrl+enter"])
+def test_enter_and_space_on_a_risky_button_ask(keys):
+    assert ask("key", keys, element("button", "Delete")) == f'Delete? Press {keys} on button "Delete" in Notepad.'
+    if keys != "ctrl+enter":
         assert ask("key", keys, element("button", "OK")) is None
-        assert ask("key", keys) is None
+
+
+def test_enter_presses_the_default_button_of_the_form():
+    field = element("edit", "Security code", submits="Place order")
+    for step in (("key", "enter"), ("key", "shift+enter"), ("type", "123\n")):
+        assert ask(*step, field).startswith("Buy or subscribe?")
+    assert ask("key", "tab", field) is None
+    assert ask("type", "123", field) is None
+    assert ask("key", "enter", element("edit", "Name", submits="Search")) is None
+    box = element("checkbox", "Also delete the files", submits="OK", dialog="Delete 3 files?")
+    assert ask("key", "enter", box).startswith("Delete?")
+
+
+def test_enter_and_space_without_a_known_focus():
+    for source in ("route", "claude"):
+        for keys in ("enter", "space", "shift+enter"):
+            assert ask("key", keys, source=source) == f"Unknown target? Press {keys} in Notepad."
+        assert ask("type", "a\nb", source=source).startswith("Unknown target?")
+        assert ask("type", "a b", source=source) is None
+    assert ask("key", "enter", source="builtin") is None
+    assert ask("key", "enter", source="builtin", window=OUTLOOK).startswith("Send?")
+    assert ask("key", "tab") is None
+
+
+def test_a_letter_chooses_a_menu_item():
+    delete = element("menuitem", "Delete")
+    assert ask("key", "d", delete, window=EXPLORER) == 'Delete? Press d on menuitem "Delete" in File Explorer.'
+    assert ask("key", "c", delete) is None
+    assert ask("key", "d", element("edit", "Delete")) is None
 
 
 def test_delete_asks_for_files_and_mail_but_not_in_text():
@@ -135,7 +225,24 @@ def test_delete_asks_for_files_and_mail_but_not_in_text():
     assert ask("key", "shift+delete", element("listitem", "a.txt"), window=EXPLORER).startswith("Delete?")
     assert ask("key", "delete", element("edit", "Name"), window=EXPLORER) is None
     assert ask("key", "delete", window=OUTLOOK).startswith("Delete?")
-    assert ask("key", "delete") is None
+    assert ask("key", "delete", element("edit", "Text")) is None
+    for window in (NOTEPAD, WindowInfo(1, "Photos", "photos.exe")):
+        assert ask("key", "delete", element("listitem", "a.jpg"), window=window).startswith("Delete?")
+    row = element("row", "Report.docx")
+    assert ask("key", "delete", row, window=CHROME, url="https://drive.google.com/x").startswith("Delete?")
+    for keys in ("#", "shift+3"):
+        assert ask("key", keys, row, window=CHROME, url="https://mail.google.com/mail/").startswith("Delete?")
+        assert ask("key", keys, element("edit", "To"), window=CHROME, url="https://mail.google.com/mail/") is None
+    assert ask("key", "ctrl+d", window=EXPLORER).startswith("Delete?")
+    assert ask("key", "ctrl+d", window=CHROME, url="https://example.com/") is None
+
+
+def test_alt_f4_on_the_desktop_shuts_down():
+    desktop = WindowInfo(1, "Program Manager", "explorer.exe")
+    assert ask("key", "alt+f4", window=desktop).startswith("Shut down?")
+    assert ask("window", "close", window=desktop).startswith("Shut down?")
+    assert ask("window", "minimize", window=desktop) is None
+    assert ask("key", "alt+f4", window=EXPLORER) is None
 
 
 def test_alt_f4_and_closing_a_window_do_not_ask():
@@ -160,12 +267,27 @@ def test_global_keys():
 
 @pytest.mark.parametrize("app", ["systemsettings.exe", "control.exe", "mmc.exe", "regedit.exe", "msiexec.exe",
                                  "vscodeusersetup-x64.exe", "unins000.exe", "someinstaller.exe"])  # fmt: skip
-def test_settings_programs_ask_for_everything(app):
+def test_settings_programs_ask_before_a_change(app):
     window = WindowInfo(1, "Tool", app)
     assert click("Next", window=window) == 'Change system settings? Click button "Next" in Tool.'
+    for role in ("checkbox", "radio", "combobox", "switch", "slider"):
+        assert click("Bluetooth", role, window=window).startswith("Change system settings?")
     assert ask("type", "abc", element("edit", "Value"), window=window).startswith("Change system settings?")
-    assert ask("key", "enter", window=window).startswith("Change system settings?")
-    assert ask("scroll", "down", window=window) is None
+    assert ask("key", "enter", element("edit", "Value"), window=window).startswith("Change system settings?")
+    assert ask("key", "space", element("checkbox", "Bluetooth"), window=window).startswith("Change system settings?")
+    assert ask("key", "down", element("slider", "Volume"), window=window).startswith("Change system settings?")
+    assert ask("key", "ctrl+s", window=window).startswith("Change system settings?")
+
+
+def test_moving_around_in_settings_does_not_ask():
+    search, page = element("edit", "Find a setting"), element("listitem", "Bluetooth & devices")
+    for step in (("click", "", search), ("type", "bluetooth", search), ("key", "enter", search), ("key", "enter", page),
+                 ("click", "", page), ("click", "", element("link", "Display")),
+                 ("click", "", element("tab", "General")), ("click", "", element("edit", "Value")),
+                 ("click", "", element("button", "Back")),
+                 ("key", "tab"), ("key", "down"), ("key", "pagedown"), ("key", "esc"), ("scroll", "down")):  # fmt: skip
+        assert ask(*step, window=SETTINGS) is None, step
+    assert click("Uninstall", "link", window=SETTINGS).startswith("Install or uninstall?")
 
 
 def test_chrome_settings_pages_ask():
@@ -181,6 +303,17 @@ def test_chrome_settings_pages_ask():
     "app", ["cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe", "conhost.exe", "wt.exe"]
 )
 def test_command_lines(app):
+    check_command_line(app)
+
+
+@pytest.mark.parametrize(
+    "app", ["conemu64.exe", "hyper.exe", "tabby.exe", "kitty.exe", "nu.exe", "python.exe", "node.exe"]
+)
+def test_more_command_lines(app):
+    check_command_line(app)
+
+
+def check_command_line(app):
     window = WindowInfo(1, "Shell", app)
     for action, text in (("type", "dir"), ("key", "enter"), ("key", "ctrl+v")):
         assert ask(action, text, window=window).startswith("Use a command line?")
@@ -216,6 +349,16 @@ def test_other_places_that_run_commands(window, field, text):
         ask("type", text, field, window=window, source="claude")
 
 
+def test_a_command_typed_in_pieces_into_the_start_menu():
+    empty, box = element("edit", "Search box"), element("edit", "Search box", value="shutdown /s")
+    for step in (("key", "/", empty), ("key", "enter", box), ("type", "x", box)):
+        with pytest.raises(Blocked, match="command line"):
+            ask(*step, window=SEARCH, source="claude")
+        assert ask(*step, window=SEARCH).startswith("Use a command line?")
+    assert ask("key", "enter", element("edit", "Search box", value="notepad"), window=SEARCH, source="claude") is None
+    assert ask("key", "s", empty, window=SEARCH, source="claude") is None
+
+
 def test_the_start_menu_can_find_an_app():
     assert ask("type", "visual studio code", element("edit", "Search box"), window=SEARCH, source="claude") is None
 
@@ -225,7 +368,7 @@ def test_the_start_menu_can_find_an_app():
 
 def test_password_fields_are_blocked():
     field = element("edit", "Password", password=True)
-    for step in (("type", "abc"), ("key", "a"), ("key", "shift+a"), ("key", "space")):
+    for step in (("type", "abc"), ("key", "a"), ("key", "shift+a"), ("key", "space"), ("key", "ctrl+v")):
         with pytest.raises(Blocked, match="password"):
             ask(*step, field)
     assert ask("key", "enter", field) is None
@@ -235,7 +378,7 @@ def test_password_fields_are_blocked():
 def test_a_line_break_in_the_text_counts_as_enter():
     assert ask("type", "hello\nthere", window=OUTLOOK) == "Send? Type 11 characters in Message (HTML)."
     assert ask("type", "hello", window=OUTLOOK) is None
-    assert ask("type", "hello\nthere") is None
+    assert ask("type", "hello\nthere", element("document", "Text")) is None
 
 
 def test_text_that_would_press_a_focused_button():

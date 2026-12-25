@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import threading
 import time
 from dataclasses import replace
 from typing import TYPE_CHECKING
@@ -57,6 +58,7 @@ class Router:
         self.executor, self.agent, self.ui, self.control = executor, agent, ui, control
         self._status = Status()
         self._offer: tuple[list[Step], RouteMatch | None] | None = None  # what to save after this command
+        self._form = threading.Lock()  # held while a save form is open
 
     def handle(self, command: str) -> RunResult:
         """Run one command. Everything that goes wrong on purpose is in the result and on the screen."""
@@ -76,7 +78,10 @@ class Router:
         if result.outcome in ("failed", "blocked"):
             self.ui.notify(result.error, error=True)
         if self._offer and result.ok:
-            self._offer_save(command, *self._offer)
+            # The form waits for the user, so it must not hold up the next command.
+            threading.Thread(
+                target=self._offer_save, args=(command, *self._offer), name="save-form", daemon=True
+            ).start()
         return result
 
     def suggest(self, text: str) -> list[str]:
@@ -185,7 +190,8 @@ class Router:
         rest = [t for t in typed if t not in params.values()]
         pairs = [*params.items(), *((f"value{n}", t) for n, t in enumerate(rest, 1))]
         try:
-            form = self.ui.edit_route(name, template, [s.describe() for s in steps], pairs)
+            with self._form:
+                form = self.ui.edit_route(name, template, [s.describe() for s in steps], pairs)
             if form:
                 route = recording.build_route(form, steps)
                 if repaired:  # write to the same file: two routes with one template could never be told apart

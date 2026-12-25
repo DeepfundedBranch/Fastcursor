@@ -44,7 +44,7 @@ class Rig:
         self.asked: list[str] = []
         self.ui = TkUI(self.control, self._command, self._suggest)
         self.box, self.panel, self.sign = self.ui._box, self.ui._panel, self.ui._sign
-        self.dialog = self.ui._dialog
+        self.dialog, self.form = self.ui._dialog, self.ui._form
         _alive.append(self.ui)
 
     def _command(self, text):
@@ -97,14 +97,15 @@ class Rig:
         """Start a question in another thread. Returns the list that gets the answer."""
         answer = []
         threading.Thread(target=lambda: answer.append(question(*args)), daemon=True).start()
-        wait_for(lambda: self.dialog.visible)
+        window = self.form if question == self.ui.edit_route else self.dialog
+        wait_for(lambda: window.visible)
         self.tk(lambda: None)
         return answer
 
-    def ready(self):
+    def ready(self, window=None):
         """The dialog takes answers from now on."""
         self.tk(lambda: None)
-        wait_for(lambda: time.monotonic() - self.dialog._opened > IGNORE_S)
+        wait_for(lambda: time.monotonic() - (window or self.dialog)._opened > IGNORE_S)
 
 
 @pytest.fixture
@@ -526,14 +527,11 @@ def test_stop_and_close_answer_open_questions(run):
         assert answer == [False] and not rig.dialog.visible
         assert rig.ui.confirm("Again?") is False and rig.ui.choose("Which?", ["a"]) is None  # still stopped
 
-        form = rig.ask(rig.ui.edit_route, "", "", [], [])  # the stop was before the form
-        time.sleep(0.2)
-        assert rig.dialog.visible and not form
         rig.control.begin()
-        question = rig.ask(rig.ui.confirm, "Waits behind the form")
+        first, second = rig.ask(rig.ui.confirm, "Open"), rig.ask(rig.ui.confirm, "Waiting")
         rig.ui.close()
-        wait_for(lambda: form and question)
-        assert (form, question) == ([None], [False])
+        wait_for(lambda: first and second)
+        assert (first, second) == ([False], [False])
         assert rig.ui.confirm("After the end?") is False
 
     run(body)
@@ -555,8 +553,8 @@ TYPED = [("query", "cats"), ("text2", "a")]
 
 def form(rig, template, typed=TYPED):
     answer = rig.ask(rig.ui.edit_route, "", template, ["Open Notepad", "Type"], typed)
-    rig.ready()
-    return answer, rig.dialog._question
+    rig.ready(rig.form)
+    return answer, rig.form._question
 
 
 def edit(rig, entry, text):
@@ -581,9 +579,28 @@ def test_the_form_makes_parameters(run):
         rig.tk(a._toggle)
         edit(rig, query._entry, "animal")
         assert rig.tk(lambda: question.template) == "Save {animal} and a dog"
-        rig.key(rig.dialog, "Return")
+        rig.key(rig.form, "Return")
         wait_for(lambda: answer)
         assert answer == [RouteForm("Save {animal} and a dog", "Save {animal} and a dog", {"animal": "cats"})]
+
+    run(body)
+
+
+def test_the_next_command_and_its_stop_leave_the_form_alone(run):
+    def body(rig):
+        rig.control.stop()  # the Stop key also ends a recording, which opens the form
+        answer, question = form(rig, "")
+        edit(rig, question._template, "tidy up")
+        rig.control.begin()
+        sure = rig.ask(rig.ui.confirm, "Sure?")
+        assert rig.dialog.visible and rig.form.visible
+        rig.control.stop()
+        wait_for(lambda: sure)
+        time.sleep(0.2)
+        assert sure == [False] and rig.form.visible and not answer
+        rig.click(rig.form, "Save")
+        wait_for(lambda: answer)
+        assert answer[0].template == "tidy up"
 
     run(body)
 
@@ -592,7 +609,7 @@ def test_the_form_starts_with_the_parameters_of_the_template(run):
     def body(rig):
         answer, question = form(rig, "find {query}")
         edit(rig, question._name, "Find it")
-        rig.click(rig.dialog, "Save")
+        rig.click(rig.form, "Save")
         wait_for(lambda: answer)
         assert answer == [RouteForm("Find it", "find {query}", {"query": "cats"})]
 
@@ -605,7 +622,7 @@ def test_the_form_explains_what_is_wrong_and_does_not_save(run):
         query, a = question._typed
 
         def problem():
-            rig.click(rig.dialog, "Save")
+            rig.click(rig.form, "Save")
             assert not answer
             return rig.tk(lambda: question._problem["text"].replace("\n", " "))
 
@@ -625,7 +642,7 @@ def test_the_form_explains_what_is_wrong_and_does_not_save(run):
         rig.tk(a._toggle)
         edit(rig, a._entry, "query")
         assert problem() == 'Two parameters have the name "query".'
-        rig.key(rig.dialog, "Escape")
+        rig.key(rig.form, "Escape")
         wait_for(lambda: answer)
         assert answer == [None]
 

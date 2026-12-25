@@ -69,13 +69,22 @@ Written while building, without asking. Each one can be changed.
 ## Matching and safety
 
 - A fuzzy match runs directly only when every important word is there, nothing is left over, all values are filled and it
-  leads the next route by 8 points. Otherwise the app asks. Typos must keep the first letter of a word.
+  leads the next route by 8 points. Otherwise the app asks.
+- A typo is one letter too many, one too few, or two swapped, in a word of four or more letters, never the first letter.
+  Any other difference counts as another word: "Marcin" is not "Martin", and "2025-11" is not "2025-12". Names on the
+  screen that are one word, or contain a name such as "@Martin", must match exactly. "Unmute" is never "Mute".
+- Known risk: a route with a fixed name, such as "message marina {text}", also runs for "message martina hi", because
+  that looks like a typo. Use {name} instead of a fixed name. The question before sending still comes.
 - Built-in commands come before routes, as specified. A route with the same words as a built-in command never runs.
 - The safety questions depend on button words in English, Polish, German, French and Spanish, and on lists of programs and
   websites in `safety.py`. In other languages some questions will be missing.
 - Extra questions: "Don't save", "Shut down", "Run anyway", Enter in chat and mail programs, and command lines. Claude may
   not type into a command line at all.
 - After a question or a pause, the window and the target are checked again. If the screen changed, the step fails.
+- Claude needs your Yes before it opens a website that you did not name, except for well-known search sites. A page
+  could otherwise talk it into an address that carries your data. It can still type into the page that is open.
+- Look-alike letters from other alphabets, such as a Cyrillic "е" in "Delete", are not recognised.
+- After Yes or Resume, the mouse pauses the command again once it has been still for 0.3 s, or after 1.5 s.
 - Logs hold the length of typed text, never the text. Files older than 30 days are deleted.
 
 ## Interface
@@ -83,6 +92,7 @@ Written while building, without asking. Each one can be changed.
 - In questions, No is preselected, and keys and clicks in the first 300 ms are ignored, because you may still be typing.
 - While a command runs, the hotkey only shows a message. The box would take the focus from the program in use.
 - The panel is always on top at the bottom right. A click target below it is refused, never clicked by accident.
+- The form that saves a route can stay open while you give the next command. Stop does not close it.
 - fastcursor's own hotkeys are left out of recordings. Drags are recorded as clicks.
 
 ## Tests

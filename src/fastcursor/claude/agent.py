@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import time
+from urllib.parse import urlsplit
 
 from ..errors import ActionFailed, Blocked, ClaudeUnavailable, Declined, FastcursorError, LimitReached, Stopped
 from ..interfaces import UI, Backend, Browser, Desktop, Surface
@@ -19,6 +20,11 @@ from .usage import Usage
 MAX_CALLS = 15
 MAX_FAILURES = 2  # per model
 MAX_WINDOW_CHANGES = 3  # in a row
+LOADING_LIMIT_S = 1.5
+
+# Websites that Claude may open without a question. Not whole domains: script.google.com runs anyone's programs.
+KNOWN_SITES = {"google.com", "youtube.com", "duckduckgo.com", "bing.com", "wikipedia.org", "en.wikipedia.org"}
+_SECOND_LEVEL = {"co", "com", "org", "net", "gov", "ac", "edu"}  # as in example.co.uk
 
 _THINK = re.compile(r"think\b[\s:,.-]*", re.IGNORECASE)
 
@@ -28,7 +34,7 @@ class _GaveUp(FastcursorError):
 
 
 class ClaudeAgent:
-    """`executor` needs run_step, session, active and control (see executor.py)."""
+    """`executor` needs run_step, ask, session, active and control (see executor.py)."""
 
     def __init__(self, backend: Backend, executor, ui: UI, usage: Usage, desktop: Desktop, browser: Browser):
         self.backend, self.executor, self.ui, self.usage = backend, executor, ui, usage
@@ -80,6 +86,7 @@ class _Conversation:
         self.tier, self.planned, self.calls, self.failures = "haiku", False, 0, 0
         self.window: WindowInfo | None = None  # what Claude's lines are meant for
         self.window_changes = 0  # replies in a row that another window cut short
+        self.sites = set(KNOWN_SITES)  # and those that this command has already been on
 
     def run(self, done_steps: list[Step]) -> str:
         """Returns Claude's last message. Raises when the goal is not reached."""
@@ -123,13 +130,28 @@ class _Conversation:
     def _look(self) -> tuple[Surface, list[Element], str, prompt.Picture]:
         front = self.agent.desktop.foreground()  # before the elements, so that a change while reading is noticed
         surface = self.executor.active()
+        if surface.name == CHROME:
+            self._wait_for_data()
         elements = prompt.pick(surface.elements(), self.goal)
         self.window = window = front or self.agent.desktop.foreground()
         app, title, area, url = (window.app, window.title, window.rect, "") if window else ("", "", None, "")
         if surface.name == CHROME:  # its elements count from the corner of the page, not of the window
             title, area, url = self.agent.browser.title(), None, self.agent.browser.url()
+            self.sites.add(_site(url))
         picture = prompt.Picture(title, app, surface.name, area)
         return surface, elements, prompt.screen(elements, app, title, url), picture
+
+    def _wait_for_data(self) -> None:
+        """A page can be quiet while its search results are on the way. Reading it too early costs a whole call."""
+        page, control = self.agent.browser, self.executor.control
+        end, waited = time.monotonic() + LOADING_LIMIT_S, False
+        while page.loading() and time.monotonic() < end:
+            control.checkpoint()
+            time.sleep(0.01)
+            waited = True
+        if waited:
+            page.mark()  # from here on: time for the page to show the data
+            page.settle(limit_ms=500, stop=control.is_stopped)
 
     def _ask(self, text: str, tier: str, image: bytes | None = None) -> str:
         if self.calls == MAX_CALLS:
@@ -153,9 +175,12 @@ class _Conversation:
             step = action.step
             self._show(step=step.describe(), step_number=self.status.step_number + 1)
             try:
-                if self._window_changed(step):
+                if self._window_changed(step):  # the executor checks again right before it acts
                     raise ActionFailed("Another window came to the front.")
-                self.results.append(self.executor.run_step(step, element=action.element, source="claude"))
+                if step.action == "navigate":
+                    self._check_site(step.text)
+                self.agent.browser.loading()  # from the first call on, Chrome reports what the page asks for
+                self.results.append(self.executor.run_step(step, action.element, "claude", self.window))
             except (Stopped, Declined, Blocked):
                 raise
             except FastcursorError as e:
@@ -172,6 +197,16 @@ class _Conversation:
         if decision.cut:
             return f"The first {len(actions)} lines worked. The rest was not run. Go on with the new list.", ""
         return "All lines worked. The goal is not marked as done yet.", ""
+
+    def _check_site(self, url: str) -> None:
+        """Ask before a website that the user has not named.
+
+        Text on a page could talk Claude into an address that carries what is on the screen to a stranger.
+        """
+        site = _site(url)
+        if site not in self.sites and not _named(site, self.goal):
+            self.executor.ask(f"Claude wants to open {site or 'an unknown address'}. Allow it?", url)
+        self.sites.add(site)
 
     def _window_changed(self, step: Step) -> bool:
         """True when this step would act on a window that Claude has not read."""
@@ -207,3 +242,20 @@ class _Conversation:
             setattr(self.status, name, value)
         self.status.calls_today = self.agent.usage.calls_today
         self.agent.ui.status(self.status)
+
+
+def _site(url: str) -> str:
+    try:
+        return (urlsplit(url).hostname or "").removeprefix("www.")
+    except ValueError:
+        return ""
+
+
+def _named(site: str, goal: str) -> bool:
+    """True when the goal has the name of the site: "allegro" for allegro.pl, but not for allegro.example.com."""
+    parts = site.split(".")
+    if len(parts) > 2 and parts[-2] in _SECOND_LEVEL:
+        parts.pop()
+    name = parts[-2] if len(parts) > 1 else site
+    goal = goal.casefold()
+    return name in re.findall(r"\w+", goal) or (len(name) > 3 and name in re.sub(r"[\W_]", "", goal))

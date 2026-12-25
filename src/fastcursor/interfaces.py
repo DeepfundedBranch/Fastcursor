@@ -76,6 +76,12 @@ class Browser(Surface, Protocol):
 
     def title(self) -> str: ...
 
+    def loading(self) -> bool:
+        """True while the page waits for data that it asked for since mark(). Fast: no round trip.
+
+        Chrome starts to report requests with the first call, so call it before the action too.
+        """
+
     def element_at(self, x: int, y: int) -> Element | None:
         """The page element at a physical screen pixel. For recording."""
 

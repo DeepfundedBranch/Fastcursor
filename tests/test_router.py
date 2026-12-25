@@ -1,4 +1,5 @@
 import sys
+import threading
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
@@ -77,6 +78,13 @@ SEARCH = Route(
     "Search", "search {query} on youtube", [Step("navigate", text="https://youtube.com"), Step("type", text="{query}")]
 )
 MAIL = Route("Mail", "open work mail", [Step("key", text="ctrl+m")])
+
+
+def wait_for_forms():
+    for thread in threading.enumerate():
+        if thread.name == "save-form":
+            thread.join(5)
+            assert not thread.is_alive()
 
 
 @pytest.fixture
@@ -177,6 +185,7 @@ def test_claude_can_continue_a_failed_route(make):
     assert result.ok
     assert router.agent.calls == [("search cats on youtube", [first])]
     assert router.stats.records == [("Search", False)]
+    wait_for_forms()
     kinds = [a[0] for a in ui.asked]
     assert kinds == ["confirm", "edit_route"]
     assert "It did not work." in ui.asked[0]
@@ -255,6 +264,7 @@ def test_offers_to_save_what_claude_did(make):
     router = make(FakeAgent(*steps), ui)
     result = router.handle("think find cats")
     assert result.ok and result.steps == list(steps)
+    wait_for_forms()
     assert router.recording.calls == [("find cats", ["secret note", "cats", "xx"])]
     _, name, template, shown, typed = ui.asked[0]
     assert (name, template) == ("find p1", "find {p1}")
@@ -268,9 +278,11 @@ def test_offers_to_save_what_claude_did(make):
 def test_no_offer_without_steps_or_without_a_form(make):
     router = make(FakeAgent())
     router.handle("what is this")
+    wait_for_forms()
     assert router.ui.asked == []
     router = make(FakeAgent(Step("key", text="a")))
     assert router.handle("do it").ok
+    wait_for_forms()
     assert router.store.saved == [] and router.ui.notes == []
 
 
@@ -282,7 +294,30 @@ def test_a_route_that_cannot_be_saved_does_not_change_the_result(make):
 
     router.store.save = save
     assert router.handle("do it").ok
+    wait_for_forms()
     assert router.ui.notes == ["x.md could not be saved."]
+
+
+def test_an_open_form_does_not_block_the_next_command(make):
+    router = make(FakeAgent(Step("key", text="a")))
+    opened, close, shown = threading.Event(), threading.Event(), []
+
+    def edit_route(name, *_):
+        shown.append(name)
+        opened.set()
+        assert close.wait(5)
+        return RouteForm(name, name, {})
+
+    router.ui.edit_route = edit_route
+    assert router.handle("do one").ok
+    assert opened.wait(5)
+    assert router.handle("copy").ok
+    assert router.handle("do two").ok
+    assert shown == ["do one"] and router.store.saved == []  # the second form waits for the first
+    close.set()
+    wait_for_forms()
+    assert shown == ["do one", "do two"]
+    assert [r.name for r in router.store.saved] == ["do one", "do two"]
 
 
 @pytest.mark.parametrize(

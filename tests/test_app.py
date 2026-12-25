@@ -91,6 +91,7 @@ def test_claude_success_can_be_saved_and_replayed_without_claude(make):
     app.submit("store the file")
     wait_for(lambda: not app._busy.is_set())
     assert ("click", "Save", "left", 1) in app.desktop.log
+    wait_for(lambda: app.store.routes)  # the form has its own thread
     assert [r.template for r in app.store.routes] == ["store the file"]
     app.desktop.log.clear()
     app.submit("store the file")

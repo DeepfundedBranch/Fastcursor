@@ -1,5 +1,6 @@
 import threading
 import time
+from unittest.mock import Mock
 
 import pytest
 from fakes import FakeBrowser, FakeDesktop, FakeUI, element
@@ -42,8 +43,8 @@ class Rig:
         self.settings = Settings(tmp_path, settle_limit_ms=limit, games=frozenset({"cs2.exe"}))
         self.executor = Executor(self.desktop, self.browser, self.ui, self.control, self.settings, self.log)
 
-    def step(self, action, target=None, text="", element=None, source="route", **kw):
-        return self.executor.run_step(Step(action, target, text, **kw), element, source)
+    def step(self, action, target=None, text="", element=None, source="route", window=None, **kw):
+        return self.executor.run_step(Step(action, target, text, **kw), element, source, window)
 
     def later(self, seconds, action):
         threading.Timer(seconds, action).start()
@@ -228,6 +229,42 @@ def test_bare_point_on_a_risky_button_asks(make):
     assert [q[1] for q in rig.ui.asked] == ['Send? Click button "Send" in Notepad.']
     rig.step("click", Target(point=(0.9, 0.9)))
     assert len(rig.ui.asked) == 1
+
+
+def test_typing_at_a_bare_point_checks_the_click_first(make):
+    send = element("button", "Send", rect=Rect(390, 140, 410, 160))
+    rig = make(screen=[send], confirm=False)
+    with pytest.raises(Declined):
+        rig.step("type", Target(point=(0.5, 0.25)), "hello")
+    assert [q[1] for q in rig.ui.asked] == ['Send? Click button "Send" in Notepad.']
+    assert rig.actions == []
+
+
+def test_typing_into_a_known_element_does_not_click_a_point(make):
+    field = element("edit", "", rect=Rect(390, 140, 410, 160))
+    rig = make(screen=[field])
+    rig.step("type", Target("edit", point=(0.5, 0.25)), "hello", element=field)
+    assert rig.actions == [("type", "", "hello", False)]
+
+
+@pytest.mark.parametrize("source, asked", [("claude", 1), ("route", 0)])
+def test_a_button_without_a_name(make, source, asked):
+    button = element("button", "", rect=Rect(0, 0, 100, 40))
+    rig = make(screen=[button, element("text", "Delete", rect=Rect(200, 0, 240, 20))])
+    rig.step("click", element=button, source=source)
+    assert len(rig.ui.asked) == asked
+    rig.desktop.screen[1].rect = Rect(30, 10, 60, 30)
+    rig.step("click", element=button, source=source)
+    assert rig.ui.asked[-1][1] == 'Delete? Click text "Delete" in Notepad.'
+
+
+def test_a_letter_in_an_open_menu(make):
+    copy, delete = element("menuitem", "Copy", focused=True), element("menuitem", "Delete")
+    rig = make(screen=[copy, delete])
+    rig.step("key", text="c")
+    assert rig.ui.asked == []
+    rig.step("key", text="d")
+    assert [q[1] for q in rig.ui.asked] == ['Delete? Press d on menuitem "Delete" in Notepad.']
 
 
 def test_claude_asks_before_a_point_that_nothing_describes(make):
@@ -452,6 +489,22 @@ def test_asks_before_a_risky_click(make, source):
     assert rig.actions == [("click", "Send", "left", 1)]
 
 
+def test_enter_with_a_focus_that_comes_late(make):
+    ok = element("button", "OK")
+    rig = make(screen=[ok])
+    reads = iter([None, ok])
+    rig.desktop.focused = lambda: next(reads)
+    rig.step("key", text="enter", source="claude")
+    assert rig.ui.asked == [] and rig.actions == [("key", "enter")]
+
+
+@pytest.mark.parametrize("source, asked", [("claude", 1), ("route", 1), ("builtin", 0)])
+def test_enter_without_a_focus(make, source, asked):
+    rig = make()
+    rig.step("key", text="enter", source=source)
+    assert len(rig.ui.asked) == asked and rig.actions == [("key", "enter")]
+
+
 def test_no_means_no(make):
     rig = make(screen=[element("button", "Send")], confirm=False)
     with pytest.raises(Declined):
@@ -513,6 +566,44 @@ def test_focus_that_moved_during_the_question(make):
     assert rig.actions == []
 
 
+def test_pause_right_after_yes(make):
+    send = element("button", "Send")
+    rig = make(screen=[send], windows=[NOTEPAD, WORD])
+    paused = []
+
+    def resume():
+        paused.append(list(rig.actions))
+        rig.desktop.screen.clear()
+        rig.control.resume()
+
+    during_question(rig, lambda: (rig.control.pause(), rig.later(0.05, resume)))
+    with pytest.raises(TargetNotFound, match="gone"):
+        rig.step("click", SEND)
+    assert paused == [[]] and rig.actions == []
+
+
+@pytest.mark.parametrize("press", ["stop", "pause"])
+def test_stop_and_pause_during_the_check_after_yes(make, press):
+    rig = make(screen=[element("button", "Send")])
+    checks, stopped_at = iter(range(9)), []
+
+    def refresh(e):  # the last thing that the check after a question reads
+        if next(checks) == 0:
+            getattr(rig.control, press)()
+            rig.later(0.05, lambda: (stopped_at.append(list(rig.actions)), rig.control.resume()))
+        return e
+
+    rig.desktop.refresh = refresh
+    if press == "stop":
+        with pytest.raises(Stopped):
+            rig.step("click", SEND)
+        assert rig.actions == []
+    else:
+        rig.step("click", SEND)
+        assert stopped_at == [[]] and len(rig.actions) == 1
+        assert next(checks) == 2  # read again after the pause
+
+
 def test_game_that_starts_during_the_question(make):
     rig = make(screen=[element("button", "Send")])
     during_question(rig, lambda: rig.desktop.processes.add("cs2.exe"))
@@ -527,6 +618,17 @@ def test_stop_during_the_question(make):
     with pytest.raises(Stopped):
         rig.step("click", SEND)
     assert rig.actions == []
+
+
+def test_ask(make):
+    rig = make()
+    rig.executor.ask("Open example.org?", "https://example.org/a")
+    assert rig.ui.asked == [("confirm", "Open example.org?", "https://example.org/a")]
+    with pytest.raises(Declined):
+        make(confirm=False).executor.ask("Open example.org?")
+    during_question(rig, rig.control.stop)
+    with pytest.raises(Stopped):
+        rig.executor.ask("Open example.org?")
 
 
 def test_the_mouse_answers_the_question_without_a_pause(make):
@@ -599,6 +701,41 @@ def test_after_a_pause_the_text_still_goes_to_the_same_window(make):
     assert run.ok and rig.desktop.foreground() == NOTEPAD
 
 
+@pytest.mark.parametrize("step", [("type", "hi"), ("key", "ctrl+s"), ("scroll", "down"), ("window", "close")])
+def test_a_step_without_a_target_stays_in_the_window_it_was_decided_for(make, step):
+    action, text = step
+    rig = make(windows=[WORD, NOTEPAD])
+    with pytest.raises(ActionFailed, match="Another window came to the front"):
+        rig.step(action, text=text, window=NOTEPAD)
+    assert rig.desktop.log == []
+    rig.step(action, text=text, window=WORD)
+    assert len(rig.desktop.log) == 1
+
+
+def test_the_rest_of_a_text_does_not_follow_a_new_window(make):
+    rig = make(windows=[NOTEPAD, WORD])
+    settle = rig.desktop.settle
+    rig.desktop.settle = lambda *a: rig.control.pause() or settle()  # the user pauses after the first part
+
+    def click_elsewhere():
+        rig.desktop.activate(WORD)
+        rig.desktop.activate = lambda window: False  # Windows refuses to bring Notepad back
+        rig.desktop.settle = settle
+        rig.control.resume()
+
+    rig.later(0.05, click_elsewhere)
+    with pytest.raises(ActionFailed, match="Another window came to the front"):
+        rig.step("type", text="a\tb", window=NOTEPAD)
+    assert rig.actions == [("type", "", "a", False)]
+
+
+def test_a_key_for_chrome_is_checked_in_chrome(make):
+    rig = make(windows=[NOTEPAD, CHROME_WINDOW], page=[element("button", "Send", focused=True, surface=CHROME)])
+    rig.step("key", text="enter", surface=CHROME)
+    assert [q[1] for q in rig.ui.asked] == ['Send? Press enter on button "Send" in example.com.']
+    assert rig.browser.log == [("key", "enter")] and rig.desktop.foreground() == CHROME_WINDOW
+
+
 def test_session_is_reentrant(make):
     rig = make(screen=[element("button", "OK")])
     with rig.executor.session():
@@ -606,6 +743,30 @@ def test_session_is_reentrant(make):
         rig.step("click", OK)
         assert rig.executor._pointer._thread is guard and guard.is_alive()
     assert not guard.is_alive()
+
+
+# Speed
+
+
+def test_no_settle_after_a_wait_and_after_media_keys(make):
+    rig = make(screen=[element("button", "OK")])
+    settled = []
+    rig.desktop.settle = lambda *_: settled.append(1)
+    assert "settle" not in rig.step("wait_for", OK).ms
+    rig.step("key", text="volumeup")
+    assert settled == []
+    rig.step("key", text="ctrl+s")
+    rig.step("click", OK)
+    assert len(settled) == 2
+
+
+@pytest.mark.parametrize("step, limit", [(("click", OK), 4), (("type", None, "hello"), 2)])
+def test_a_step_reads_the_window_and_the_processes_only_a_few_times(make, step, limit):
+    rig = make(screen=[element("button", "OK")])
+    foreground, processes = Mock(wraps=rig.desktop.foreground), Mock(wraps=rig.desktop.running_processes)
+    rig.desktop.foreground, rig.desktop.running_processes = foreground, processes
+    rig.step(*step)
+    assert foreground.call_count <= limit and processes.call_count == 1
 
 
 # Results and the log
