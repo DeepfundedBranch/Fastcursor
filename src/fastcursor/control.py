@@ -49,6 +49,10 @@ class RunControl:
         """The same as `stopped`, as a function to pass to waits."""
         return self._stop.is_set()
 
+    def wait(self, seconds: float) -> None:
+        """Wait, but not longer than until Stop."""
+        self._stop.wait(seconds)
+
     def checkpoint(self) -> float:
         """Block while paused. Raise Stopped when stopped. Returns the seconds spent paused."""
         if self._stop.is_set():

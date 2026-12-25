@@ -99,7 +99,8 @@ class Desktop(Surface, Protocol):
         """The command ended: stop listening, so that an idle app watches nothing."""
 
     # Windows and apps
-    def foreground(self) -> WindowInfo | None: ...
+    def foreground(self) -> WindowInfo | None:
+        """The window in front. None for our own windows and for the secure desktop."""
 
     def windows(self) -> list[WindowInfo]:
         """Windows that Alt+Tab would show, most recent first. Not our own windows."""

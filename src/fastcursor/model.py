@@ -6,6 +6,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
+from urllib.parse import quote
 
 WINDOWS = "windows"
 CHROME = "chrome"
@@ -118,9 +119,12 @@ class Step:
             raise ValueError(f"unknown action: {self.action!r}")
 
     def fill(self, params: Mapping[str, str]) -> Step:
+        values = params
+        if self.action == "navigate" and not self.text.startswith("{"):  # "{url}" is a whole address
+            values = {name: quote(value, safe="") for name, value in params.items()}
         return replace(
             self,
-            text=fill(self.text, params),
+            text=fill(self.text, values),
             target=self.target.fill(params) if self.target else None,
         )
 

@@ -1,0 +1,514 @@
+"""Runs steps: guards, find, ask, act, wait. The only way to the mouse, the keyboard and the browser."""
+
+from __future__ import annotations
+
+import os
+import time
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import replace
+
+from rapidfuzz import fuzz
+
+from . import locate, safety
+from .config import Settings
+from .control import RunControl
+from .errors import (
+    ActionFailed,
+    Blocked,
+    Declined,
+    FastcursorError,
+    NeedsHigherRights,
+    ProtectedApp,
+    Stopped,
+    TargetNotFound,
+)
+from .guard import PointerGuard
+from .interfaces import UI, Browser, Desktop, Surface
+from .keys import normal
+from .model import CHROME, DIRECTIONS, AppEntry, Element, RunResult, Step, StepResult, Target, WindowInfo
+from .steplog import StepLog, scrub
+
+LONG_LIMIT_MS = 10_000  # wait_for, and a program that starts
+POLL_S = 0.02  # nothing reports "this element exists now", so look again this often
+WINDOW_COMMANDS = ("minimize", "maximize", "restore", "close")
+NO_WINDOW = ("open_app", "switch_window", "navigate")  # these do not touch the window in front
+CHROME_NAMES = ("chrome", "google chrome")
+STORE_APP_FRAME = "applicationframehost.exe"  # owns the windows of Store apps
+MIN_APP = 85  # fuzz.ratio
+MIN_TITLE = 80
+
+
+class Executor:
+    """All calls come from the one worker thread."""
+
+    def __init__(
+        self,
+        desktop: Desktop,
+        browser: Browser | None,
+        ui: UI,
+        control: RunControl,
+        settings: Settings,
+        log: StepLog,
+    ):
+        self.control = control
+        self._desktop, self._browser, self._ui, self._settings, self._log = desktop, browser, ui, settings, log
+        self._pointer = PointerGuard(desktop, control, settings.mouse_pause_px)
+        self._limit = settings.settle_limit_ms
+        self._in_session = False
+        self._window: WindowInfo | None = None  # in front after the last step of this session
+
+    # Public
+
+    def active(self) -> Surface:
+        """The page when the dedicated Chrome is in front, else the desktop."""
+        if self._browser and self._browser.running():
+            front, pid = self._desktop.foreground(), self._browser.pid()
+            if front and pid and front.pid == pid:
+                return self._browser
+        return self._desktop
+
+    @contextmanager
+    def session(self) -> Iterator[None]:
+        """Pause when the user moves the mouse. Hold it around several run_step() calls. Can be nested."""
+        if self._in_session:
+            yield
+            return
+        self._in_session, self._window = True, None
+        try:
+            with self._pointer:
+                yield
+        finally:
+            self._in_session = False
+
+    def run_step(self, step: Step, element: Element | None = None, source: str = "route") -> StepResult:
+        """Run one step. Raises a FastcursorError when it fails."""
+        result, error = self._attempt(step, element, source)
+        self._log.write(source, result)
+        if error:
+            raise error
+        return result
+
+    def run(
+        self,
+        steps: Sequence[Step],
+        params: Mapping[str, str] | None = None,
+        source: str = "route",
+        on_step: Callable[[int, Step], None] | None = None,
+    ) -> RunResult:
+        """Run steps until one fails. `on_step` gets the index, from 0, and the step with its values."""
+        params = params or {}
+        run = RunResult(ok=False, outcome="failed")
+        try:
+            filled = [step.fill(params) for step in steps]
+        except KeyError as e:
+            run.error = f"There is no value for {{{e.args[0]}}}."
+            return run
+        with self.session():
+            for index, (step, template) in enumerate(zip(filled, steps, strict=True)):
+                if on_step:
+                    on_step(index, step)
+                result, error = self._attempt(step, None, source)
+                run.results.append(result)
+                # The log gets {names}, not the values.
+                private = scrub(result.error, [step.text, *params.values()]) if params else result.error
+                self._log.write(source, replace(result, step=template, error=private))
+                if error:
+                    run.outcome, run.error = _outcome(error), str(error)
+                    return run
+        run.ok, run.outcome = True, "done"
+        return run
+
+    # One step
+
+    def _attempt(self, step: Step, element: Element | None, source: str) -> tuple[StepResult, FastcursorError | None]:
+        if element and not step.target:
+            step = replace(step, target=locate.target_for(element))
+        result = StepResult(step, ok=False)
+        start, error = time.perf_counter(), None
+        try:
+            with self.session():
+                for part in _split_keys(step):
+                    result.method = self._perform(part, element, source, result.ms)
+            result.ok = True
+        except FastcursorError as e:
+            error = e
+        except Exception as e:  # a bug or a COM error in a surface: the command fails, the app goes on
+            error = ActionFailed(f"{type(e).__name__}: {e}")
+            error.__cause__ = e
+        result.error = str(error or "")
+        result.ms["total"] = _ms(start)
+        return result, error
+
+    def _perform(self, step: Step, element: Element | None, source: str, ms: dict[str, float]) -> str:
+        with _timed(ms, "guard"):
+            paused = self.control.checkpoint()
+            self._guard()
+            _validate(step)
+            if step.action not in NO_WINDOW:
+                self._keep_window(step, bool(paused))
+            if front := self._desktop.foreground():
+                self._check_window(front)
+        with _timed(ms, "find"):
+            surface = self._surface(step)
+            element = self._find(surface, step, element)
+        with _timed(ms, "confirm"):
+            window = self._desktop.foreground()
+            question = self._question(surface, step, element, source, window)
+            if question:
+                self._ask(question, step)
+            if self.control.checkpoint() or question:  # time passed, so the screen can be another one
+                element = self._recheck(surface, step, element, window, source, question)
+        with _timed(ms, "act"):
+            surface.mark()
+            method = self._act(surface, step, element)
+        with _timed(ms, "settle"):
+            self._settle(surface)
+        self._window = self._desktop.foreground()
+        return method
+
+    def _keep_window(self, step: Step, paused: bool) -> None:
+        """A step without a target acts on the window in front, so make sure that it is the right one."""
+        in_front = self._until(self._other_program_in_front, self._limit)
+        if step.target:
+            return  # _find looks for the window
+        if not in_front:
+            raise ActionFailed("No other program is in front.")
+        if paused and self._window and not self._activate(self._window):  # the user can have clicked elsewhere
+            raise ActionFailed(f'"{self._window.title}" is not in front any more.')
+
+    def _guard(self) -> None:
+        if running := self._settings.games & self._desktop.running_processes():
+            raise ProtectedApp(f"{min(running)} is running. fastcursor does nothing next to a protected game.")
+        if self._desktop.fullscreen_game():
+            raise ProtectedApp("A full-screen game is in front.")
+
+    def _check_window(self, window: WindowInfo) -> None:
+        if window.app in self._settings.games:
+            raise ProtectedApp(f"{window.app} is a protected game.")
+        if reason := self._desktop.blocked_reason(window):
+            raise NeedsHigherRights(reason)
+
+    # Questions
+
+    def _question(
+        self, surface: Surface, step: Step, element: Element | None, source: str, window: WindowInfo | None
+    ) -> str | None:
+        url = ""
+        if step.action in ("click", "type", "key") and self._browser and self._browser in (surface, self.active()):
+            url = self._browser.url()
+        candidates = [element]
+        if step.action == "click" and element is None:
+            candidates = self._under_point(surface, step.target, window)
+        questions = (safety.check(step, e, window, url, source) for e in candidates or [None])
+        return next(filter(None, questions), None)
+
+    def _under_point(self, surface: Surface, target: Target, window: WindowInfo | None) -> list[Element]:
+        """What a click at a bare point can hit. On a page the pixels are unknown, so everything visible counts."""
+        elements = surface.elements()
+        if surface is self._browser or not window or not window.rect:
+            return elements
+        x = int(window.rect.left + target.point[0] * window.rect.width)
+        y = int(window.rect.top + target.point[1] * window.rect.height)
+        return [e for e in elements if e.rect is None or e.rect.contains(x, y)]
+
+    def _ask(self, question: str, step: Step) -> None:
+        with self._pointer.suspended():
+            yes = self._ui.confirm(question, step.text if step.action == "type" else "")
+        if self.control.stopped:
+            raise Stopped("Stopped.")
+        if not yes:
+            raise Declined("You answered No.")
+
+    def _recheck(
+        self,
+        surface: Surface,
+        step: Step,
+        element: Element | None,
+        window: WindowInfo | None,
+        source: str,
+        question: str | None,
+    ) -> Element | None:
+        """After a question or a pause: go on only with the same window, the same element and the same question."""
+        self._guard()
+        if step.action in NO_WINDOW:
+            return element
+        if window and not self._activate(window):
+            raise ActionFailed(f'"{window.title}" is not in front any more.')
+        if step.action == "key":
+            element = self._focused(surface, step)
+        elif element:
+            element = surface.refresh(element)
+            if element is None:
+                raise TargetNotFound(f"{step.target.describe() if step.target else 'The field'} is gone.")
+        if self._question(surface, step, element, source, self._desktop.foreground()) != question:
+            raise ActionFailed("The screen changed in the meantime.")
+        return element
+
+    # Finding
+
+    def _surface(self, step: Step) -> Surface:
+        if step.action in ("open_app", "switch_window", "window"):
+            return self._desktop
+        name = step.target.surface if step.target else step.surface
+        if step.action != "navigate" and name != CHROME:
+            return self._desktop if name else self.active()
+        if not self._browser:
+            raise ActionFailed("The dedicated Chrome is not available.")
+        self._start_browser()
+        return self._browser
+
+    def _other_program_in_front(self) -> bool:
+        """False for a moment after the command box closes. Text must not go to our own window."""
+        front = self._desktop.foreground()
+        return front is not None and front.pid != os.getpid()
+
+    def _start_browser(self) -> None:
+        """Connected and in front: the user sees what happens, and Chrome does not slow down a hidden page."""
+        if not self._browser.running():
+            self._browser.start()
+        if self.active() is not self._browser and (pid := self._browser.pid()):
+            if window := next((w for w in self._desktop.windows() if w.pid == pid), None):
+                self._activate(window)
+
+    def _focused(self, surface: Surface, step: Step) -> Element | None:
+        return None if step.action == "key" and safety.is_global(step.text) else surface.focused()
+
+    def _find(self, surface: Surface, step: Step, element: Element | None) -> Element | None:
+        """The element to act on, once it is there and enabled. None when the step needs none."""
+        target = step.target
+        if step.action == "key" or (step.action == "type" and not target):
+            return self._focused(surface, step)
+        if step.action in ("click", "wait_for") and not target:
+            raise ActionFailed(f"{step.action} needs a target.")
+        if not target or step.action in NO_WINDOW or step.action == "window":
+            return None
+
+        point_only = step.action != "wait_for" and target.point and not (target.name or target.automation_id)
+        tried: set[int] = set()
+        seen: Element | None = None
+
+        def look() -> Element | bool | None:
+            nonlocal seen
+            in_front = surface is not self._desktop or self._show_window(target, tried)
+            if element:
+                seen = surface.refresh(element)
+                if seen is None:
+                    raise TargetNotFound(f"{target.describe()} is gone.")
+            elif point_only:
+                return in_front
+            else:
+                seen = surface.find(target) if in_front else None
+            return seen if seen and seen.enabled else None
+
+        if self._until(look, LONG_LIMIT_MS if step.action == "wait_for" else self._limit):
+            return seen
+        if seen:
+            raise ActionFailed(f"{target.describe()} is disabled.")
+        raise TargetNotFound(f"{target.describe()} is not on the screen.")
+
+    def _until[T](self, look: Callable[[], T], limit_ms: float) -> T | None:
+        """Repeat look() until it returns something. None when the time is over."""
+        end = time.monotonic() + limit_ms / 1000
+        while not (found := look()):
+            if time.monotonic() >= end:
+                return None
+            self.control.wait(POLL_S)
+            end += self.control.checkpoint()
+        return found
+
+    # Windows
+
+    def _show_window(self, target: Target, tried: set[int]) -> bool:
+        """True when a window that fits the target is in front. Brings each window to the front at most once."""
+        front = self._desktop.foreground()
+        fit = _fit(front, target) if front else 0
+        if fit < 2:
+            best = max(self._desktop.windows(), key=lambda w: _fit(w, target), default=None)
+            best_fit = _fit(best, target) if best else 0
+            # Titles change, so another window of the right app is better only when its title fits exactly.
+            if best_fit and best.handle not in tried and (not fit or best_fit == 2):
+                tried.add(best.handle)
+                self._activate(best)
+                front = self._desktop.foreground()
+                fit = _fit(front, target) if front else 0
+        return fit > 0
+
+    def _activate(self, window: WindowInfo) -> bool:
+        front = self._desktop.foreground()
+        if front and front.handle == window.handle:
+            return True
+        self._check_window(window)
+        self._desktop.mark()
+
+        def in_front() -> bool:
+            # A window with an open dialog shows the dialog instead, which has another handle.
+            front = self._desktop.foreground()
+            return front is not None and (front.handle == window.handle or front.pid == window.pid != 0)
+
+        if not self._desktop.activate(window) or not self._until(in_front, self._limit):
+            return False
+        self._settle(self._desktop)
+        return True
+
+    def _settle(self, surface: Surface) -> None:
+        surface.settle(self._settings.quiet_ms, self._limit, self.control.is_stopped)
+
+    # Actions
+
+    def _act(self, surface: Surface, step: Step, element: Element | None) -> str:
+        point = step.target.point if step.target and not element else None
+        match step.action:
+            case "open_app":
+                return self._open_app(step.text)
+            case "switch_window":
+                return self._switch_window(step.text)
+            case "navigate":
+                method = self._browser.navigate(step.text.strip(), stop=self.control.is_stopped)
+                self.control.checkpoint()
+                return method
+            case "click" if element:
+                return surface.click(element, step.button, step.amount)
+            case "click":
+                return surface.click_point(point, step.button, step.amount)
+            case "type":
+                if point:
+                    surface.click_point(point)
+                return surface.type_text(step.text, element, step.replace)
+            case "key":
+                return self._press(surface, normal(step.text))
+            case "scroll":
+                return surface.scroll(step.text, step.amount, element)
+            case "window":
+                window = self._desktop.foreground()
+                if not window or not self._desktop.window_command(window, step.text):
+                    raise ActionFailed(f"Windows did not {step.text} the window.")
+                return "window"
+            case _:  # wait_for: finding the element was the whole step
+                return "found"
+
+    def _press(self, surface: Surface, keys: str) -> str:
+        method = surface.press(keys)
+        if method is None and surface is self._browser and self.active() is surface:
+            method = self._desktop.press(keys)  # a shortcut of Chrome itself, not of the page
+        if method is None:
+            raise ActionFailed(f"{keys} cannot be pressed here.")
+        return method
+
+    def _open_app(self, name: str) -> str:
+        if self._browser and name.strip().casefold() in CHROME_NAMES:
+            self._start_browser()
+            return "browser"
+        app = _match_app(name, self._desktop.apps())
+        if app is None:
+            raise TargetNotFound(f'There is no app "{name}".')
+        windows = self._desktop.windows()
+        known = {w.handle for w in windows}
+        # The command box can still be in front. Then the newest other window gets the focus back, which is no news.
+        old = {w.handle for w in (self._desktop.foreground(), *windows[:1]) if w}
+        self._desktop.launch(app)
+
+        def opened() -> WindowInfo | None:
+            front = self._desktop.foreground()
+            if front and front.handle not in old:
+                return front
+            return next((w for w in self._desktop.windows() if w.handle not in known), None)
+
+        # An app that is in front already can use the same window again.
+        reused = windows and app.name.casefold() in f"{windows[0].title} {windows[0].app}".casefold()
+        window = self._until(opened, self._limit if reused else LONG_LIMIT_MS) or (windows[0] if reused else None)
+        if window is None:
+            raise ActionFailed(f"{app.name} did not open a window.")
+        if not self._activate(window):
+            raise ActionFailed(f"{app.name} is open, but Windows did not bring it to the front.")
+        return "launch"
+
+    def _switch_window(self, name: str) -> str:
+        wanted = name.strip().casefold()
+        windows = self._desktop.windows()
+        window = max(windows, key=lambda w: _name_score(w, wanted), default=None)
+        if window is None or _name_score(window, wanted) < MIN_TITLE:
+            raise TargetNotFound(f'There is no window "{name}".')
+        if not self._activate(window):
+            raise ActionFailed(f'Windows did not bring "{window.title}" to the front.')
+        return "activate"
+
+
+def _validate(step: Step) -> None:
+    match step.action:
+        case "key":
+            try:
+                normal(step.text)
+            except ValueError as e:
+                raise ActionFailed(str(e)) from None
+        case "scroll" if step.text not in DIRECTIONS:
+            raise ActionFailed(f"{step.text!r} is not a direction.")
+        case "window" if step.text not in WINDOW_COMMANDS:
+            raise ActionFailed(f"{step.text!r} is not a window command.")
+
+
+def _split_keys(step: Step) -> list[Step]:
+    """Tab and a final Enter in a text move the focus or send, so they become key presses with their own checks."""
+    text = step.text.rstrip("\r\n")
+    if step.action != "type" or (text == step.text and "\t" not in text):
+        return [step]
+    surface = step.target.surface if step.target else step.surface
+    first, *rest = text.split("\t")
+    parts = [replace(step, text=first)] if first or step.target or step.replace else []
+    for part in rest:
+        parts.append(Step("key", text="tab", surface=surface))
+        if part:
+            parts.append(Step("type", text=part, surface=surface))
+    if text != step.text:
+        parts.append(Step("key", text="enter", surface=surface))
+    return parts
+
+
+def _fit(window: WindowInfo, target: Target) -> float:
+    """0: not the target's window. 1 to 2: it can be, and 2 means that the title fits exactly."""
+    title, wanted = window.title.casefold(), target.window.casefold()
+    score = 1.0 if wanted in title else fuzz.ratio(wanted, title) / 100
+    if target.app and window.app == target.app:
+        return 1 + score
+    # The elements of a Store app name another process than its window, so there only the title can tell.
+    if target.app and (window.app != STORE_APP_FRAME or not wanted):
+        return 0
+    return 1 + score if score * 100 >= MIN_TITLE else 0
+
+
+def _name_score(window: WindowInfo, wanted: str) -> float:
+    """How well a window title or app name fits, 0 to 100."""
+    title, app = window.title.casefold(), window.app.removesuffix(".exe")
+    if wanted in (title, app):
+        return 100
+    return max(fuzz.token_set_ratio(wanted, title) * 0.95, fuzz.ratio(wanted, app) * 0.95)
+
+
+def _match_app(name: str, apps: list[AppEntry]) -> AppEntry | None:
+    """Exact name, then the shortest name that starts with it, then a similar one."""
+    wanted = name.strip().casefold()
+    starts = [a for a in apps if wanted and a.name.casefold().startswith(wanted)]
+    if starts:
+        return min(starts, key=lambda a: len(a.name))
+    score, app = max(((fuzz.ratio(wanted, a.name.casefold()), a) for a in apps), key=lambda s: s[0], default=(0, None))
+    return app if score >= MIN_APP else None
+
+
+def _outcome(error: FastcursorError) -> str:
+    for kind, outcome in ((Stopped, "stopped"), (Declined, "declined"), (Blocked, "blocked")):
+        if isinstance(error, kind):
+            return outcome
+    return "failed"
+
+
+def _ms(start: float) -> float:
+    return round((time.perf_counter() - start) * 1000, 1)
+
+
+@contextmanager
+def _timed(ms: dict[str, float], name: str) -> Iterator[None]:
+    start = time.perf_counter()
+    try:
+        yield
+    finally:
+        ms[name] = round(ms.get(name, 0) + _ms(start), 1)

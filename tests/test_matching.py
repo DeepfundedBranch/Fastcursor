@@ -1,0 +1,175 @@
+import random
+import time
+
+import pytest
+
+from fastcursor.matching import match
+from fastcursor.model import Route, Step
+
+
+class Stats:
+    def __init__(self, **data):
+        self.data = data
+
+    def rate(self, name):
+        return self.data.get(name, (0.5, 0))[0]
+
+    def runs(self, name):
+        return self.data.get(name, (0.5, 0))[1]
+
+
+def route(template, *aliases, name=""):
+    return Route(name or template, template, [Step("key", text="enter")], list(aliases))
+
+
+YOUTUBE = route("search {query} on youtube", "youtube {query}")
+GOOGLE = route("search {query} on google")
+PLAY = route("play {song}")
+SPOTIFY = route("play {song} on spotify")
+SEND = route("send {text} to {person}")
+MESSAGE = route("message {person} {text}")
+MAIL = route("open work mail")
+LIGHTS_ON = route("turn on lights")
+LIGHTS_OFF = route("turn off lights")
+SUBSCRIBE = route("subscribe to {channel}")
+ALL = [YOUTUBE, GOOGLE, PLAY, SPOTIFY, SEND, MESSAGE, MAIL, LIGHTS_ON, LIGHTS_OFF, SUBSCRIBE]
+
+
+def sure(command, routes=ALL):
+    found = match(command, routes, Stats())
+    assert found.sure, f"{command!r}: {found.maybe}"
+    assert found.maybe == []
+    return found.sure
+
+
+@pytest.mark.parametrize(
+    ("command", "expected", "params"),
+    [
+        ("search cats on youtube", YOUTUBE, {"query": "cats"}),
+        ("  SEARCH Cats  &  Dogs! on YouTube ", YOUTUBE, {"query": "Cats  &  Dogs!"}),
+        ("youtube ÜBER straße 🎉", YOUTUBE, {"query": "ÜBER straße 🎉"}),
+        ("search {query} {x} on google", GOOGLE, {"query": "{query} {x}"}),
+        ("search how to search on google on youtube", YOUTUBE, {"query": "how to search on google"}),
+        ("search cats on youtube on youtube", YOUTUBE, {"query": "cats on youtube"}),
+        ("play thriller", PLAY, {"song": "thriller"}),
+        ("play dancing on the ceiling on spotify", SPOTIFY, {"song": "dancing on the ceiling"}),
+        ("send go to hell to Bob", SEND, {"text": "go to hell", "person": "Bob"}),
+        ("message Bob see you\nat 5", MESSAGE, {"person": "Bob", "text": "see you\nat 5"}),
+        ("Open Work Mail", MAIL, {}),
+    ],
+)
+def test_exact(command, expected, params):
+    found = sure(command)
+    assert (found.route, found.params, found.score) == (expected, params, 100)
+
+
+@pytest.mark.parametrize(
+    ("command", "expected", "params"),
+    [
+        # typos
+        ("serch Cats on youtbe", YOUTUBE, {"query": "Cats"}),
+        ("serch how to search on youtbe", YOUTUBE, {"query": "how to search"}),
+        ("ply thriller on spotify", SPOTIFY, {"song": "thriller"}),
+        ("mesage Bob hi there", MESSAGE, {"person": "Bob", "text": "hi there"}),
+        ("opne work mail", MAIL, {}),
+        # another word order
+        ("on youtube search cats", YOUTUBE, {"query": "cats"}),
+        ("search youtube for funny cats", YOUTUBE, {"query": "funny cats"}),
+        ("on youtube serch how to search", YOUTUBE, {"query": "how to search"}),
+        ("to Bob send hello", SEND, {"text": "hello", "person": "Bob"}),
+        # small words that are missing, different or too many
+        ("search cats youtube", YOUTUBE, {"query": "cats"}),
+        ("search cats in youtube", YOUTUBE, {"query": "cats"}),
+        ("search how to search youtube", YOUTUBE, {"query": "how to search"}),
+        ("can you search cats on youtube please", YOUTUBE, {"query": "cats"}),
+        ("open my work mail", MAIL, {}),
+    ],
+)
+def test_sure_fuzzy(command, expected, params):
+    found = sure(command)
+    assert (found.route, found.params) == (expected, params)
+    assert found.score < 100
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["", "   ", "search", "search cats on bing", "unsubscribe from cats", "unsubscibe to cats", "cats", "{query}",
+     "open work mail and reply to Bob", "send hello Bob", "turn right"],
+)  # fmt: skip
+def test_nothing_fits(command):
+    found = match(command, ALL, Stats())
+    assert found.sure is None and found.maybe == []
+
+
+def test_no_routes():
+    assert match("play cats", [], Stats()).maybe == []
+
+
+@pytest.mark.parametrize("command", ["turn lights", "open work mail Bob", "clone my repo"])
+def test_asks_when_a_word_differs(command):
+    found = match(command, [*ALL, route("close my repo")], Stats())
+    assert found.sure is None and found.maybe
+
+
+def test_two_routes_that_tie_are_never_sure():
+    one, two = route("play {song}", name="one"), route("play {song}", name="two")
+    found = match("play cats", [one, two], Stats())
+    assert found.sure is None
+    assert {m.route.name for m in found.maybe} == {"one", "two"}
+    found = match("opne mail", [route("open mail", name="one"), route("open mails", name="two")], Stats())
+    assert found.sure is None and len(found.maybe) == 2
+
+
+def test_asks_when_a_general_route_is_exact_but_a_specific_one_has_a_typo():
+    found = match("play thriller on spotfy", ALL, Stats())
+    assert found.sure is None
+    assert {m.route.name for m in found.maybe} == {PLAY.name, SPOTIFY.name}
+
+
+def test_missing_value_is_absent():
+    found = match("search on youtube", [YOUTUBE], Stats())
+    assert found.sure is None
+    assert found.maybe[0].params == {} and not found.maybe[0].complete
+
+
+def test_alias_without_the_parameter_is_not_sure():
+    found = match("youtube", [route("search {query} on youtube", "youtube")], Stats())
+    assert found.sure is None and not found.maybe[0].complete
+
+
+def test_maybe_prefers_routes_that_worked():
+    routes = [route("open {x}", name=n) for n in ("new", "good", "bad", "often good")]
+    stats = Stats(good=(0.75, 2), bad=(0.1, 8), **{"often good": (0.75, 30)})
+    assert [m.route.name for m in match("open it", routes, stats).maybe] == ["often good", "good", "new"]
+
+
+def test_sign_characters_make_another_word():
+    found = match("open c# docs", [route("open c++ docs")], Stats())
+    assert found.sure is None
+
+
+@pytest.mark.parametrize("command", ["what should I play", "how does search on youtube work"])
+def test_a_sentence_with_the_same_words_is_not_sure(command):
+    assert match(command, ALL, Stats()).sure is None
+
+
+def test_value_next_to_other_characters():
+    routes = [route("set size {n}px"), route("note {title}: {text}")]
+    assert sure("set size 12px", routes).params == {"n": "12"}
+    assert sure("note Shopping list: milk: 2", routes).params == {"title": "Shopping list: milk", "text": "2"}
+    assert match("set size 12", routes, Stats()).sure is None
+
+
+def test_fast_with_500_routes():
+    rng = random.Random(1)
+    words = ["".join(rng.choices("abcdefghijklmnoprstuvw", k=6)) for _ in range(300)]
+    verbs = ["search", "open", "play", "send"]
+    routes = ALL + [
+        route(f"{rng.choice(verbs)} {{q}} on {rng.choice(words)} {rng.choice(words)}", f"{rng.choice(words)} {{q}}")
+        for _ in range(490)
+    ]
+    match("warm up", routes, Stats())
+    for command in ("serch cats on youtbe", "search " + "some long text " * 100 + "on youtube"):
+        start = time.perf_counter()
+        assert match(command, routes, Stats()).sure.route is YOUTUBE
+        assert time.perf_counter() - start < 0.025
