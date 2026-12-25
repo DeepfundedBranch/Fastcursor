@@ -1,0 +1,88 @@
+# Set up fastcursor on your PC
+
+About 10 minutes. Do not use an administrator window for any step.
+
+## 1. Before you start
+
+1. Install **Python 3.12 or newer**, if it is missing: `winget install --id Python.Python.3.13 --scope user`
+2. Install **Chrome**, if it is missing.
+3. Install **Claude Code** and log in with your Pro plan: run `claude` once in a terminal and follow the login.
+4. Open claude.ai, **Settings, Usage**, and turn **usage credits off**. This is the only complete protection against paid
+   usage. fastcursor cannot check or change this setting.
+5. Make sure that the variable `ANTHROPIC_API_KEY` is **not** set. If it is set, fastcursor does not call Claude.
+
+## 2. Install
+
+Download or clone the repository, open PowerShell in its folder and run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Vault "D:\Obsidian\MyVault\fastcursor"
+```
+
+- `-Vault` is a folder inside your Obsidian vault for the routes. The vault must exist, the folder is created. Without
+  `-Vault`, routes go to `D:\fastcursor\data\routes`.
+- `-Dir C:\fastcursor` installs to another place. The default is `D:\fastcursor`.
+- `-Autostart` starts fastcursor with Windows.
+
+The script ends with `fastcursor doctor`. Correct every line marked **PROBLEM** and check again:
+
+```powershell
+D:\fastcursor\venv\Scripts\fastcursor.exe doctor
+```
+
+## 3. First start
+
+1. Start **fastcursor** from the Start menu. It has no window, only a tray icon. If it cannot start, a message tells you
+   why. The first start reads from the hard disk and takes longer. After that everything stays in RAM.
+2. Press **Ctrl+Shift+Space**, type `open notepad` and press Enter.
+3. Type `open chrome`. This opens the **dedicated Chrome profile**. Log in to the websites you want to use there.
+4. Measure your PC. Leave this Chrome open on a website that you often use, then run
+   `D:\fastcursor\venv\Scripts\fastcursor.exe bench` and do not touch the mouse or keyboard. It opens a small window and
+   Notepad for a moment, reads the page in Chrome and makes one Claude call (`--no-claude` skips it). The numbers are only
+   true for this PC.
+
+## 4. Use
+
+| You want to | Do this |
+|---|---|
+| Give a command | Ctrl+Shift+Space |
+| Stop at once | Ctrl+Alt+End, or Stop in the panel |
+| Pause | Move the mouse, or Pause in the panel. Continue with Resume |
+| Ask for a plan first | Start the command with `think` |
+| Record a route | Type `record route` or use the tray menu. End it with Stop in the red sign, or Ctrl+Alt+End |
+| Quit | Tray menu, or type `quit fastcursor` |
+
+Examples: `open spotify`, `switch to chrome`, `scroll down 5`, `press ctrl+s`, `go to youtube.com`,
+`search lo-fi beats on youtube` (after you saved such a route).
+
+Routes are Markdown files that you can edit in Obsidian. The format is in [docs/ROUTES.md](docs/ROUTES.md).
+
+## 5. Games
+
+When a protected game or launcher starts, fastcursor removes its hooks and exits. It does not come back by itself: start
+it again after the game. The list is `D:\fastcursor\data\protected_games.txt`. **Add every game that you play with
+anti-cheat**, one process name per line.
+
+## 6. Settings and files
+
+Everything is in `D:\fastcursor\data`: `settings.toml` (hotkeys, vault, waiting times), `protected_games.txt`, `logs`
+(time of every step, never the typed text) and `chrome-profile`. Restart fastcursor after a change of the settings.
+
+- **Update:** quit fastcursor, get the new version of the repository and run `install.ps1` again. Your data and settings
+  stay, also without `-Vault`.
+- **No automatic start any more:** press Win+R, type `shell:startup` and delete the shortcut `fastcursor`.
+- **Remove:** quit fastcursor, delete `D:\fastcursor` and the shortcut `fastcursor` in `shell:programs` (and in
+  `shell:startup`).
+
+## 7. If something does not work
+
+Run `fastcursor doctor` first (see 2). It changes nothing.
+
+| Problem | Reason and solution |
+|---|---|
+| "Another program already uses the hotkey" | Change `hotkey` or `stop_hotkey` in `settings.toml` |
+| "... is running, so fastcursor does not start" | A protected program runs, for example the Riot Client in the background. Close it |
+| "fastcursor already runs" | Look for its icon in the tray, also behind the small arrow |
+| "This window runs with administrator rights" | fastcursor does not act in such a window. This is intended |
+| Claude is not called | `doctor` checks the login, paid credentials and the plan limit |
+| A click goes to the wrong place | Compare the lines "Scaling" and "Monitor" of `doctor` with the Windows display settings |

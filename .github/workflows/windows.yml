@@ -26,13 +26,30 @@ jobs:
       - run: pip install -e .[dev]
       - name: Tests
         run: python -m pytest -v -ra --tb=short --durations=15 -o console_output_style=classic
-      - name: Install script, doctor and bench
+      # PowerShell 5.1, as on a normal PC, and folder names with a space and an apostrophe.
+      - name: Install script
         if: always()
-        shell: pwsh
+        shell: powershell
         run: |
-          ./install.ps1 -Dir D:\fastcursor -AllowElevated -NoDoctor
-          D:\fastcursor\venv\Scripts\fastcursor.exe --version
-          # The runner is an administrator and has no Claude login, so doctor must report problems here.
-          D:\fastcursor\venv\Scripts\fastcursor.exe doctor; "doctor exit code: $LASTEXITCODE"
-          D:\fastcursor\venv\Scripts\fastcursor.exe bench --no-claude; "bench exit code: $LASTEXITCODE"
+          New-Item -ItemType Directory -Force "D:\it's my vault" | Out-Null
+          foreach ($run in "install", "update") {
+            powershell -ExecutionPolicy Bypass -File .\install.ps1 -Dir "D:\fast cursor" -Vault "D:\it's my vault\routes" -AllowElevated -NoDoctor
+            if ($LASTEXITCODE -ne 0) { throw "$run failed" }
+          }
+          Get-Content "D:\fast cursor\data\settings.toml" | Select-String vault_dir
+          & "D:\fast cursor\venv\Scripts\fastcursor.exe" --version
+          exit $LASTEXITCODE
+      # The runner is an administrator and has no Claude login, so doctor must report exactly these problems.
+      - name: Doctor
+        if: always()
+        shell: powershell
+        run: |
+          & "D:\fast cursor\venv\Scripts\fastcursor.exe" doctor
+          "exit code: $LASTEXITCODE"
+          exit 0
+      - name: Bench (cloud numbers, not a home PC)
+        if: always()
+        shell: powershell
+        run: |
+          & "D:\fast cursor\venv\Scripts\fastcursor.exe" bench --no-claude
           exit $LASTEXITCODE
