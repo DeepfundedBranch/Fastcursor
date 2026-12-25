@@ -1,0 +1,196 @@
+"""The borders between the core and everything that touches the outside world.
+
+`Desktop` is the one interface that hides Windows. Linux support would be a second
+implementation of it. Nothing outside `fastcursor.win` may call the Windows API.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Protocol
+
+from .model import AppEntry, Element, Monitor, RecordedEvent, Status, Target, WindowInfo
+
+
+class Surface(Protocol):
+    """Something with elements to act on: the Windows desktop, or the page in Chrome.
+
+    Actions return a short name of the method they used, for the log. They raise ActionFailed
+    when they cannot act, Blocked when a safety rule forbids it. They never wait a fixed time.
+    All calls come from one worker thread.
+    """
+
+    name: str  # model.WINDOWS or model.CHROME
+
+    def elements(self) -> list[Element]:
+        """Visible, useful elements of the active window or page, in reading order."""
+
+    def find(self, target: Target) -> Element | None:
+        """One attempt to find the target now. The executor does the waiting."""
+
+    def refresh(self, element: Element) -> Element | None:
+        """Read this element again. None when it no longer exists or is not visible."""
+
+    def focused(self) -> Element | None: ...
+
+    def click(self, element: Element, button: str = "left", count: int = 1) -> str: ...
+
+    def click_point(self, point: tuple[float, float], button: str = "left", count: int = 1) -> str:
+        """Click at a fraction of the active window or viewport. Last resort."""
+
+    def type_text(self, text: str, element: Element | None = None, replace: bool = False) -> str:
+        """Type into the element, or into the focused one. Must refuse password fields (Blocked)."""
+
+    def press(self, keys: str) -> str | None:
+        """Press a shortcut such as "ctrl+shift+t". None when this surface cannot do it itself."""
+
+    def scroll(self, direction: str, amount: int, element: Element | None = None) -> str: ...
+
+    def mark(self) -> None:
+        """Called right before an action, so that settle() counts changes from this moment."""
+
+    def settle(self, quiet_ms: int = 50, limit_ms: int = 2000, stop: Callable[[], bool] | None = None) -> bool:
+        """Wait until nothing changed for quiet_ms. False when limit_ms passed first."""
+
+    def screenshot(self, max_side: int = 1280) -> bytes:
+        """JPEG of the active window or viewport."""
+
+
+class Browser(Surface, Protocol):
+    """The dedicated Chrome, over the Chrome DevTools Protocol."""
+
+    def start(self) -> None:
+        """Connect to the dedicated Chrome. Launch it when it does not run. Safe to call again."""
+
+    def running(self) -> bool:
+        """True when connected now. Fast: no network call that can block."""
+
+    def pid(self) -> int:
+        """Process ID of the dedicated Chrome, 0 when unknown."""
+
+    def navigate(self, url: str, stop: Callable[[], bool] | None = None) -> str:
+        """Open an http(s) address in the active tab. Returns after the document is ready to read."""
+
+    def url(self) -> str: ...
+
+    def title(self) -> str: ...
+
+    def element_at(self, x: int, y: int) -> Element | None:
+        """The page element at a physical screen pixel. For recording."""
+
+    def close(self) -> None:
+        """Disconnect. Leaves Chrome open."""
+
+
+class Desktop(Surface, Protocol):
+    """Windows, hidden behind one interface."""
+
+    def start(self) -> None:
+        """Start the message thread and load the app list. Installs no hook."""
+
+    def close(self) -> None:
+        """Remove every hook, hotkey and tray icon. Safe to call twice."""
+
+    def begin_command(self) -> None:
+        """A command starts: take the pointer baseline and start listening for interface changes."""
+
+    def end_command(self) -> None:
+        """The command ended: stop listening, so that an idle app watches nothing."""
+
+    # Windows and apps
+    def foreground(self) -> WindowInfo | None: ...
+
+    def windows(self) -> list[WindowInfo]:
+        """Windows that Alt+Tab would show, most recent first. Not our own windows."""
+
+    def activate(self, window: WindowInfo) -> bool: ...
+
+    def window_command(self, window: WindowInfo, command: str) -> bool:
+        """minimize, maximize, restore or close (a polite WM_CLOSE)."""
+
+    def apps(self) -> list[AppEntry]: ...
+
+    def launch(self, app: AppEntry) -> None: ...
+
+    # Guards
+    def running_processes(self) -> set[str]:
+        """Process names in lower case. Must not open a handle to any process."""
+
+    def fullscreen_game(self) -> bool:
+        """True when a full-screen Direct3D program is in front."""
+
+    def blocked_reason(self, window: WindowInfo) -> str | None:
+        """Why this app must not act on the window (higher rights, secure desktop), else None."""
+
+    def is_elevated(self) -> bool: ...
+
+    def reset_pointer(self) -> None:
+        """Take the current pointer position as the baseline."""
+
+    def user_moved_pointer(self, threshold: int = 12) -> bool:
+        """True when the pointer is not where the baseline or our own last input left it. No hook."""
+
+    def monitors(self) -> list[Monitor]: ...
+
+    # Hotkeys, tray, recording
+    def add_hotkey(self, keys: str, callback: Callable[[], None]) -> None:
+        """RegisterHotKey. Raises FastcursorError when another program owns the keys."""
+
+    def show_tray(self, tooltip: str, menu: list[tuple[str, Callable[[], None]]]) -> None: ...
+
+    def start_recording(self, on_event: Callable[[RecordedEvent], None], browser: Browser | None) -> None:
+        """Install the low-level hooks. The only place in the app that does."""
+
+    def stop_recording(self) -> None:
+        """Remove the low-level hooks."""
+
+
+class UI(Protocol):
+    """What the core needs from the interface. Every method can be called from any thread."""
+
+    def confirm(self, question: str, detail: str = "") -> bool:
+        """Blocks until answered. No is the default."""
+
+    def choose(self, question: str, options: list[str]) -> int | None: ...
+
+    def notify(self, text: str, error: bool = False) -> None: ...
+
+    def status(self, status: Status) -> None: ...
+
+    def edit_route(self, name: str, template: str, steps: list[str], typed: list[tuple[str, str]]) -> RouteForm | None:
+        """Show the save form. `typed` is (suggested parameter name, text that was typed)."""
+
+
+@dataclass(slots=True)
+class RouteForm:
+    name: str
+    template: str
+    params: dict[str, str]  # parameter name -> typed text that it replaces
+
+
+@dataclass(frozen=True, slots=True)
+class Reply:
+    text: str
+    model: str  # the model that answered, for the status panel
+    seconds: float = 0.0
+
+
+class Backend(Protocol):
+    """One conversation with Claude. Swappable: the fake one replays a script."""
+
+    def warm(self) -> None:
+        """Start a session in the background. Never raises and never calls the model."""
+
+    def ask(
+        self,
+        prompt: str,
+        *,
+        tier: str,  # "haiku", "sonnet" or "opus"
+        new: bool = False,  # start a new conversation (use the warm one)
+        image: bytes | None = None,  # JPEG
+        stop: Callable[[], bool] | None = None,
+    ) -> Reply:
+        """Send one message, return the whole reply. Raises ClaudeUnavailable, LimitReached or Stopped."""
+
+    def close(self) -> None: ...
