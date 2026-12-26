@@ -10,7 +10,7 @@ from .ears import WakeWord
 from .interfaces import UI, Desktop, RouteForm
 from .model import Mark, Status
 
-MAX_DETAIL = 200  # characters. A long text next to a question is on the screen.
+MAX_DETAIL = 200  # characters of the text next to a question
 FINISHED = {"done": "Done.", "failed": "That did not work.", "stopped": "Stopped."}
 
 
@@ -40,7 +40,8 @@ class Aloud:
     # The interface
 
     def confirm(self, question: str, detail: str = "", saving: bool = False) -> bool:
-        self.say(question, detail if len(detail) <= MAX_DETAIL else "", "Yes or no?")
+        short = detail if len(detail) <= MAX_DETAIL else f"{detail[:MAX_DETAIL]} ... The rest is on the screen"
+        self.say(question, short, "Yes or no?")
         return self._ui.confirm(question, detail, saving)
 
     def choose(self, question: str, options: list[str]) -> int | None:

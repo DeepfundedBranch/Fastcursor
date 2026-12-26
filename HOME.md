@@ -92,14 +92,16 @@ built-in command and no route fits.
 - **You speak slowly or with pauses:** set `speech_pause = 1.5` in `settings.toml`, or up to 5.
 - **"computer" does not suit you:** change `wake_word`, for example to `"hey claude"`. Several are possible, with commas.
 - **A film or another person** near the microphone can also say "computer". `stop` always helps, and risky actions still
-  ask. When only "yes" is heard, without "computer" before it, nothing is confirmed.
+  ask. "Yes" without "computer" confirms nothing. But a voice that says "computer, yes" at the right moment does, because
+  fastcursor cannot tell voices apart. A headset or a rare wake word makes this less likely.
 - **Bluetooth headsets** sound worse while their microphone is on, because Windows switches them to telephone quality. Use
   another microphone, or turn hands-free off.
 - **Commands from Claude** can be kept with `computer, save this command`. Then they work without Claude.
 - While a game fills the screen, nothing is recognised.
 
 **Read aloud.** After a spoken command, questions, answers and errors are also spoken, with the offline voice of Windows.
-While a screen reader such as NVDA or Narrator runs, this is always so. `stop` ends the reading.
+While a screen reader such as NVDA or Narrator runs, this is always so. `stop` ends the reading. As long as a text is
+read, only `stop` and `no` count, because the microphone also hears that voice.
 
 **Easier to see and read.** The text size follows Windows (Settings, Accessibility, Text size). Messages stay at least as
 long as Windows says under Settings, Accessibility, Visual effects, "Dismiss notifications after this amount of time".

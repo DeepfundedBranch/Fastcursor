@@ -126,11 +126,12 @@ Written while building, without asking. Each one can be changed.
   closed" would be one, so a rare word such as "hey claude" is safer in a room with much talk.
 - **Questions can be answered by voice.** This changes an earlier decision, because someone who cannot use a mouse or
   keyboard could not go on. "Yes" counts only with the wake word or the key, only as the whole sentence, only when it began
-  after the question appeared, and not while Windows itself speaks. "No", "cancel" and "stop" always count, because a wrong
+  after the question appeared, and not while the app reads aloud. "No", "cancel" and "stop" always count, because a wrong
   one does no harm.
-- **The app never speaks the wake word**, because its own microphone would hear it. It takes it out of every text that it
-  reads aloud. The voice belongs to Windows and works offline. Texts are given to it as plain text: with its markup, a web
-  page could play sound files.
+- **What the app reads aloud can never be a command.** Its own microphone hears it, and a page could contain "computer,
+  open ...". So meanwhile only "stop" and "no" count, and the wake word is taken out of every text before it is spoken.
+- The voice belongs to Windows and works offline. It gets every text as plain text: with its markup, a web page could play
+  sound files.
 - **After a spoken command the form for saving a route does not open.** It would stand in front of the next command. "Save
   this command" opens it.
 - **Numbers** use the same list of elements as Claude, with the same safety questions before a click. They go away as soon

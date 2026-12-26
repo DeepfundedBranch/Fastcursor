@@ -489,6 +489,15 @@ def test_yes_does_not_count_while_the_app_itself_speaks(free):
     assert free.control.stopped and free.desktop.said[-1] == ""
 
 
+def test_a_page_that_is_read_aloud_gives_no_commands(free):
+    free.desktop.voice_until = float("inf")
+    free.ears.hear("Open Notepad.")
+    assert free._work.empty() and not free._busy.is_set() and "again after that" in free.ui.notes[-1]
+    free.desktop.voice_until = 0.0
+    free.ears.hear("Open Notepad.")
+    wait_for(lambda: ("launch", "Notepad") in free.desktop.log)
+
+
 def test_the_box_also_listens(free, monkeypatch):
     monkeypatch.setattr(fastcursor.app, "TAP_S", 60)
     free.desktop.hotkeys[TALK]()

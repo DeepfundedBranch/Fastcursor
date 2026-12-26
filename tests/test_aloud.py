@@ -82,7 +82,9 @@ def test_it_never_says_the_wake_word(aloud):
     assert "computer" not in said(desktop)[0].casefold()
 
 
-def test_a_long_detail_is_not_read(aloud):
+def test_only_the_start_of_a_long_detail_is_read(aloud):
     ui, desktop, _ = aloud
     ui.confirm("Type this?", "word " * 100)
-    assert said(desktop) == ["Type this? Yes or no?"]
+    [text] = said(desktop)
+    assert text.startswith("Type this? word word ") and text.endswith("The rest is on the screen. Yes or no?")
+    assert len(text) < 280

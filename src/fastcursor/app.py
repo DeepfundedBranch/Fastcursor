@@ -174,10 +174,12 @@ class App:
         if self._busy.is_set():  # the box would take the focus from the program that the command works in
             self.ui.notify(STILL_RUNNING, error=True)
             return
-        self._get_ready()
+        self.desktop.hush()
         self.ui.show_box(self.ears.disarm if self.ears else None)
         if self.ears:  # typing ends it, see suggest()
             self.ears.arm()
+        else:
+            self._get_ready()
 
     def _get_ready(self) -> None:
         """While the user types or speaks."""
@@ -279,7 +281,7 @@ class App:
             return
         self.voice.load()
         self.ears = self.voice.ears(
-            self.settings.wake_word, self.settings.speech_pause, heard=self._heard, sign=self.ui.set_listening,
+            self.settings.wake_word, self.settings.speech_pause, heard=self._heard, sign=self._expect,
             problem=self._no_microphone, allowed=lambda: not self.desktop.fullscreen_game(),
         )  # fmt: skip
         self._set_hands_free()
@@ -294,6 +296,12 @@ class App:
 
     def _toggle_hands_free(self) -> None:
         self.submit(f"hands free {'off' if self.settings.hands_free else 'on'}")
+
+    def _expect(self, on: bool) -> None:
+        """The ears wait for a command, or do not wait any more."""
+        self.ui.set_listening(on)
+        if on and not self._busy.is_set():
+            self._get_ready()
 
     def _no_microphone(self, problem: str) -> None:
         if self.settings.hands_free:  # otherwise the user only wanted to type
@@ -357,12 +365,15 @@ class App:
     def _spoken(self, command: str, started: float, held: bool = False) -> None:
         """`started` is when the user began to speak, and `held` means with the key."""
         said = command.casefold()
-        # Yes does not count while the voice of Windows speaks: the microphone could hear that instead of the user.
+        # While the app reads aloud, the microphone hears that too, and a page could have such words in it. So then
+        # only stop and no count.
         sure = held or self.desktop.spoke_until() < started
         if self.ui.answer(command, sure, started):
             return
         if said in STOP:
             self.stop()
+        elif not sure:
+            self.ui.notify(f'"{command}" does not count while a text is read aloud. Say it again after that.')
         elif self._busy.is_set() and said in PAUSE:
             self.control.pause()
         elif self._busy.is_set() and said in RESUME:
