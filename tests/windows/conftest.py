@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import base64
 import contextlib
+import io
 import os
 import subprocess
 import sys
@@ -144,6 +146,19 @@ def show(capsys):
             print("\n   ", *values, end="", flush=True)
 
     return show
+
+
+@pytest.fixture
+def picture(show):
+    """Puts a picture into the log, as text, when the run is for looking at it."""
+
+    def picture(name: str, image) -> None:
+        if os.environ.get("FASTCURSOR_TEST_PICTURES"):
+            out = io.BytesIO()
+            image.convert("RGB").save(out, "JPEG", quality=60)
+            show(f"PICTURE {name} {base64.b64encode(out.getvalue()).decode()}")
+
+    return picture
 
 
 @pytest.hookimpl(wrapper=True)

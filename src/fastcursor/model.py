@@ -11,11 +11,18 @@ from urllib.parse import quote
 WINDOWS = "windows"
 CHROME = "chrome"
 
-ACTIONS = ("open_app", "switch_window", "navigate", "click", "drag", "type", "key", "scroll", "wait_for", "window")
+ACTIONS = (
+    "open_app", "switch_window", "navigate", "click", "drag", "draw", "type", "key", "scroll", "wait_for", "window",
+)  # fmt: skip
 DIRECTIONS = ("up", "down", "left", "right")
+MAX_CORNERS = 60  # of one stroke
+_INSIDE = 0.999  # 100 percent is already outside the window
 
 _LEVEL = re.compile(r"(\d{1,3})%")
 _WAY = re.compile(rf"({'|'.join(DIRECTIONS)}) (\d{{1,4}})")
+_PLACE = r"(\d{1,3}(?:\.\d+)?) (\d{1,3}(?:\.\d+)?)"
+_STROKE = re.compile(rf"(line|curve) ({_PLACE}(?:, {_PLACE}){{1,{MAX_CORNERS - 1}}})")
+_CURVE_PARTS = 8  # straight parts between two points of a curve
 _PARAM = re.compile(r"\{([a-z][a-z0-9_]*)\}")
 
 
@@ -42,6 +49,37 @@ def drag_way(text: str) -> tuple[int, int] | None:
         return None
     x, y = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}[match[1]]
     return x * length, y * length
+
+
+def stroke(text: str) -> list[tuple[float, float]]:
+    """The way of the pointer for "line 10 20, 30 40" or "curve ...", as fractions of the window. [] for other text.
+
+    A curve goes smoothly through its points. When the last point is the first one, it has no corner there either.
+    """
+    match = _STROKE.fullmatch(text)
+    points = [tuple(float(n) / 100 for n in place.split()) for place in match[2].split(", ")] if match else []
+    if any(n > 1 for point in points for n in point):
+        return []
+    if match and match[1] == "curve" and len(points) > 2:
+        points = _smooth(points)
+    return [(min(x, _INSIDE), min(y, _INSIDE)) for x, y in points]
+
+
+def _smooth(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """A Catmull-Rom curve."""
+    closed = points[0] == points[-1]
+    row = [points[-2] if closed else points[0], *points, points[1] if closed else points[-1]]
+    way = [points[0]]
+    for i in range(1, len(points)):
+        a, b, c, d = row[i - 1 : i + 3]
+        for part in range(1, _CURVE_PARTS + 1):
+            t = part / _CURVE_PARTS
+            x, y = (
+                (2 * q + (r - p) * t + (2 * p - 5 * q + 4 * r - s) * t**2 + (3 * q - p - 3 * r + s) * t**3) / 2
+                for p, q, r, s in zip(a, b, c, d, strict=True)
+            )
+            way.append((max(0.0, min(1.0, x)), max(0.0, min(1.0, y))))
+    return way
 
 
 def drag_end(text: str) -> str:
@@ -127,6 +165,7 @@ class Step:
     key            keys, "ctrl+shift+t"     scroll         up, down, left or right
     window         minimize, maximize, restore or close (the active window)
     drag           where to, when it is no element: "70%" on a slider, or "right 200" in pixels
+    draw           "line 10 20, 30 40" or "curve ...": points in percent of the window. The target names the window
     click, wait_for  not used
     `amount` is the number of clicks (click) or wheel notches (scroll).
     """
@@ -174,6 +213,8 @@ class Step:
                 return f"{'Double-click' if self.amount == 2 else verb} {where}"
             case "drag":
                 return f"Drag {where} {'onto ' + self.onto.describe() if self.onto else drag_end(self.text)}"
+            case "draw":
+                return f"Draw a {self.text.partition(' ')[0]}"
             case "type":
                 shown = self.text if len(self.text) <= 40 else self.text[:39] + "…"
                 return f'Type "{shown}"' + (f" in {where}" if where else "")
@@ -185,6 +226,15 @@ class Step:
                 return f"{self.text.capitalize()} the window"
             case _:
                 return f"Wait for {where}"
+
+
+@dataclass(frozen=True, slots=True)
+class Mark:
+    """Something that Claude shows to the user on top of all windows."""
+
+    kind: str  # circle, highlight or note
+    text: str = ""
+    rect: Rect | None = None  # on the screen. A note without one has a fixed place
 
 
 @dataclass(slots=True)

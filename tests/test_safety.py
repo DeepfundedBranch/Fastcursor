@@ -3,7 +3,7 @@ from fakes import element
 
 from fastcursor.errors import Blocked
 from fastcursor.model import Step, Target, WindowInfo
-from fastcursor.safety import check, check_drag, is_global
+from fastcursor.safety import check, check_drag, check_stroke, is_global
 
 NOTEPAD = WindowInfo(1, "Untitled - Notepad", "notepad.exe")
 EXPLORER = WindowInfo(1, "Documents - File Explorer", "explorer.exe")
@@ -480,3 +480,32 @@ def test_places_where_nothing_may_be_dropped():
     assert drag(FILE, window=TERMINAL, text="left 9").startswith("Use a command line?")
     unknown = element("listitem", "")
     assert drag(FILE, unknown, source="claude").startswith("Unknown target?") and drag(FILE, unknown) is None
+
+
+# Drawing
+
+
+def draw(*under, window=NOTEPAD, url="", source="claude", free=False):
+    return check_stroke(Step("draw", Target(point=(0, 0)), "line 0 0, 5 5"), list(under), window, url, source, free)
+
+
+def test_drawing_asks_for_what_is_unknown_and_for_known_risks():
+    assert draw() == "Unknown target? Draw a line in Notepad."
+    assert draw(free=True) is None and draw(source="route") is None
+    canvas = element("pane", "")
+    assert draw(canvas) and draw(canvas, free=True) is None
+    for free in (True, False):
+        assert draw(canvas, element("button", "Send"), free=free).startswith("Send?")
+        assert draw(window=SETTINGS, free=free).startswith("Change system settings?")
+        with pytest.raises(Blocked):
+            draw(window=TERMINAL, free=free)
+
+
+def test_a_window_for_drawing_only_saves_the_question_about_the_unknown():
+    def click(what, free):
+        return check(Step("click", Target(point=(0, 0))), what, NOTEPAD, "", "claude", free)
+
+    assert click(None, False).startswith("Unknown target?") and click(None, True) is None
+    assert click(element("button", "Delete"), True).startswith("Delete?")
+    with pytest.raises(Blocked):
+        check(Step("type", Target(), "x"), element("edit", "", password=True), NOTEPAD, "", "claude", True)

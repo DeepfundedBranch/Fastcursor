@@ -19,7 +19,7 @@ from fastcursor.errors import (
     TargetNotFound,
 )
 from fastcursor.executor import Executor
-from fastcursor.model import CHROME, WINDOWS, AppEntry, Rect, Step, Target, WindowInfo
+from fastcursor.model import CHROME, WINDOWS, AppEntry, Mark, Rect, Step, Target, WindowInfo
 
 NOTEPAD = WindowInfo(1, "Untitled - Notepad", "notepad.exe", 1001, Rect(0, 0, 800, 600))
 WORD = WindowInfo(2, "Report - Word", "winword.exe", 1002)
@@ -33,6 +33,9 @@ class Log:
 
     def write(self, source, result):
         self.entries.append((source, result))
+
+    def event(self, name, **data):
+        self.entries.append((name, data))
 
 
 class Rig:
@@ -375,6 +378,117 @@ def test_claude_asks_before_a_point_that_nothing_describes(make):
     assert rig.ui.asked == []
     rig.step("click", Target(point=(0.9, 0.9)), source="claude")
     assert [q[1] for q in rig.ui.asked] == ["Unknown target? Click a point in Notepad."]
+
+
+def draw(rig, text="line 25 50, 75 50", source="claude", **kw):
+    surface = kw.pop("surface", WINDOWS)
+    return rig.step("draw", Target(window="Notepad", app="notepad.exe", point=(0.25, 0.5), surface=surface), text,
+                    source=source, **kw)  # fmt: skip
+
+
+def test_a_stroke_asks_once_for_the_window(make):
+    rig = make()
+    draw(rig)
+    assert [q[1] for q in rig.ui.asked] == ["Unknown target? Draw a line in Notepad."]
+    rig.ui.asked.clear()
+    with rig.executor.session():
+        for _ in range(3):
+            rig.executor.allow_points(NOTEPAD)
+            draw(rig)
+            rig.step("click", Target(point=(0.9, 0.9)), source="claude")
+            rig.step("key", text="enter", source="claude")
+    [question] = rig.ui.asked
+    assert question[1] == f'Allow Claude to draw and click in "{NOTEPAD.title}" for this command?'
+    assert rig.actions[0] == ("stroke", (200, 300), (600, 300)) and len(rig.actions) == 10
+    draw(rig)  # the next command
+    assert len(rig.ui.asked) == 2
+
+
+def test_no_to_drawing(make):
+    rig = make(confirm=False)
+    with rig.executor.session(), pytest.raises(Declined):
+        rig.executor.allow_points(NOTEPAD)
+    with pytest.raises(Declined):
+        draw(rig)
+    assert rig.actions == []
+
+
+def test_known_risks_ask_also_in_a_window_for_drawing(make):
+    delete = element("button", "Delete", rect=Rect(590, 290, 610, 310))
+    rig = make(screen=[element("pane", "Canvas", rect=Rect(0, 0, 800, 600)), delete])
+    with rig.executor.session():
+        rig.executor.allow_points(NOTEPAD)
+        rig.step("click", Target(point=(0.75, 0.5)), source="claude")
+        draw(rig)  # the button goes up over Delete
+    assert [q[1] for q in rig.ui.asked[1:]] == [
+        'Delete? Click button "Delete" in Notepad.',
+        "Delete? Draw a line in Notepad.",
+    ]
+    with pytest.raises(ActionFailed, match='begins on button "Delete". Use drag'):
+        draw(rig, "curve 75 50, 10 10, 20 20")
+
+
+def test_a_saved_drawing_does_not_ask(make):
+    rig = make()
+    draw(rig, source="route")
+    assert rig.ui.asked == [] and rig.actions == [("stroke", (200, 300), (600, 300))]
+    for wrong in ("circle 1 1", "line 1 1", "line 1 1, 300 1"):
+        with pytest.raises(ActionFailed, match="not a line that can be drawn"):
+            draw(rig, wrong)
+
+
+def test_a_stroke_on_a_page(make):
+    chrome = WindowInfo(5, "Page - Chrome", "chrome.exe", 4242, Rect(0, 0, 900, 700))
+    rig = make(windows=[chrome])
+    draw(rig, surface=CHROME)
+    assert rig.actions[0][0] == "stroke" and rig.actions[0][1:] == ((1200, 400), (1600, 400))
+    assert ("catch_up",) in rig.actions
+
+
+def test_a_paused_stroke_starts_again(make):
+    rig = make()
+    pause = iter([rig.control.pause])
+    rig.desktop.on_move = lambda: next(pause, lambda: None)()
+    rig.later(0.1, rig.control.resume)
+    draw(rig, source="route")
+    assert rig.actions == [("stroke", (200, 300), (600, 300))]
+
+
+# Marks
+
+
+def test_marks_are_on_the_screen_until_the_next_action(make):
+    button = element("button", "Save", rect=Rect(10, 20, 110, 50))
+    rig = make(screen=[button])
+    note, circle, area = Mark("note", "Read this"), Mark("circle", "Here"), Mark("highlight")
+    rig.executor.mark(note)
+    rig.executor.mark(circle, button)
+    rig.executor.mark(area, area=(0.25, 0.5, 0.5, 0.75))
+    assert rig.ui.marks == [note, replace(circle, rect=button.rect), replace(area, rect=Rect(200, 300, 400, 450))]
+    assert rig.ui.asked == [] and rig.actions == []
+    rig.step("key", text="a")
+    assert rig.ui.marks == [note]
+    assert [e[1]["kind"] for e in rig.log.entries if e[0] == "mark"] == ["note", "circle", "highlight"]
+
+
+def test_a_mark_on_a_page(make):
+    link = element("link", "More", rect=Rect(80, 60, 160, 120))
+    rig = make(page=[link], windows=[WindowInfo(5, "Page - Chrome", "chrome.exe", 4242, Rect(0, 0, 900, 700))])
+    rig.executor.mark(Mark("circle"), link)
+    assert rig.ui.marks == [Mark("circle", rect=Rect(1080, 160, 1160, 220))]
+
+
+def test_marks_that_are_not_possible(make):
+    gone, empty = element("button", "Gone"), element("button", "Empty", rect=Rect(5, 5, 5, 5))
+    rig = make(screen=[empty])
+    with pytest.raises(TargetNotFound):
+        rig.executor.mark(Mark("circle"), gone)
+    with pytest.raises(ActionFailed, match="no place"):
+        rig.executor.mark(Mark("circle"), empty)
+    rig.desktop.d3d_fullscreen = True
+    with pytest.raises(ProtectedApp):
+        rig.executor.mark(Mark("note", "Hi"))
+    assert rig.ui.marks == []
 
 
 def test_click_without_a_target(make):

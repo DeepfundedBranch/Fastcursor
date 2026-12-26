@@ -3,7 +3,7 @@ from fakes import element
 
 from fastcursor.claude import prompt
 from fastcursor.claude.prompt import BadReply, Picture, clean, data, parse, pick, screen
-from fastcursor.model import Rect, Step
+from fastcursor.model import Mark, Rect, Step
 
 SCREEN = [element("button", "Save"), element("edit", "Search"), element("link", "Home")]
 
@@ -179,17 +179,104 @@ def test_bad_points(line):
 
 
 def test_a_point_needs_a_screenshot():
-    with pytest.raises(BadReply, match="use an element number"):
+    with pytest.raises(BadReply, match="need a screenshot"):
         parse("click at 45 30", SCREEN)
     assert "click at" not in prompt.SYSTEM
 
 
-def test_only_look_counts_after_a_point():
-    decision = parse("key esc\nclick at 45 30\nlook", [], PICTURE)
-    assert (len(decision.actions), decision.end, decision.cut) == (2, "look", False)
-    for more in ("click at 1 1", "key enter", "done Finished."):
-        decision = parse(f"click at 45 30\n{more}", [], PICTURE)
+def test_several_clicks_and_strokes_on_one_picture():
+    reply = "key b\nclick at 45 30\ndraw 10 20, 60 20\ntype - 5\n" + "curve 1 2 3 4 5 6\n" * 3 + "look"
+    decision = parse(reply, [], PICTURE)
+    assert [a.step.action for a in decision.actions] == ["key", "click", "draw", "type", "draw", "draw", "draw"]
+    assert (decision.end, decision.cut, decision.pointed) == ("look", False, True)
+    assert [a.blind for a in decision.actions] == [False, True, True, False, True, True, True]
+    decision = parse("draw 1 1, 2 2\n" * 25, [], PICTURE)
+    assert (len(decision.actions), decision.cut) == (prompt.MAX_POINT_ACTIONS, True)
+
+
+def test_what_does_not_count_after_a_point():
+    """Nobody has looked at the result yet, and the numbers belong to the screen before it."""
+    for more in ("done Finished.", "click 1", "circle 1", "type 2 hi", "fail no", "open Paint", "switch Mail"):
+        decision = parse(f"click at 45 30\n{more}", SCREEN, PICTURE)
         assert (len(decision.actions), decision.end, decision.cut) == (1, "", True)
+    for before in ("open Paint", "switch Mail", "scroll down 3"):  # the picture shows something else
+        decision = parse(f"{before}\nclick at 45 30", SCREEN, PICTURE)
+        assert (len(decision.actions), decision.cut) == (1, True)
+
+
+@pytest.mark.parametrize(
+    "line, text",
+    [
+        ("draw 10 20, 60 20", "line 10 20, 60 20"),
+        ("Draw at 10 20 to 60.5% 20%, 60 70.25", "line 10 20, 60.5 20, 60 70.25"),
+        ("curve 10,20; 60,20; 60,70; 10,20", "curve 10 20, 60 20, 60 70, 10 20"),
+        ("draw 10 20 60 20", "line 10 20, 60 20"),
+    ],
+)
+def test_strokes(line, text):
+    [action] = parse(line, [], PICTURE).actions
+    assert (action.step.action, action.step.text) == ("draw", text)
+    assert action.step.target.window == "Paint" and action.step.target.point == pytest.approx((0.1, 0.2))
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["draw", "draw 10 20", "draw 10 20, 30", "draw 10 20, 130 40", "draw a circle", "curve " + "1 1, " * 70 + "1 1"],
+)
+def test_bad_strokes(line):
+    with pytest.raises(BadReply, match="points from 0 to 100"):
+        parse(line, [], PICTURE)
+
+
+@pytest.mark.parametrize("line", ["click at 1 1", "draw 1 1, 2 2", "circle at 1 1 to 5 5", "note at 1 1 Here"])
+def test_every_point_needs_a_screenshot(line):
+    with pytest.raises(prompt.NoPicture):
+        parse(line, SCREEN)
+
+
+# Marks for the owner
+
+
+@pytest.mark.parametrize(
+    "line, element, kind, text, area",
+    [
+        ("circle 1 Click here", 0, "circle", "Click here", None),
+        ("highlight 2", 1, "highlight", "", None),
+        ("note Press “Save”\u202e  now", None, "note", "Press “Save” now", None),
+        ("circle at 10 20 to 30 40 The “brush” tool", None, "circle", "The “brush” tool", (0.1, 0.2, 0.3, 0.4)),
+        ("highlight at 30 40 to 10 20", None, "highlight", "", (0.1, 0.2, 0.3, 0.4)),
+        ("note at 50 50 Here", None, "note", "Here", (0.5, 0.5, 0.5, 0.5)),
+        ("note At 5 o'clock", None, "note", "At 5 o'clock", None),
+    ],
+)
+def test_marks(line, element, kind, text, area):
+    decision = parse(f"{line}\ndone", SCREEN, PICTURE)
+    [action] = decision.actions
+    assert action.step is None and not action.blind and decision.end == "done" and not decision.pointed
+    assert action.element is (None if element is None else SCREEN[element])
+    assert (action.mark, action.area) == (Mark(kind, text), area and pytest.approx(area))
+
+
+@pytest.mark.parametrize(
+    "line", ["note", "circle 9", "circle", "circle at 10 20", "highlight at 1 1 to 200 1", "note at 1 1"]
+)
+def test_bad_marks(line):
+    with pytest.raises(BadReply):
+        parse(line, SCREEN, PICTURE)
+
+
+def test_a_mark_has_a_short_text_and_is_no_action():
+    [action] = parse("note " + "word " * 100, SCREEN).actions
+    assert len(action.mark.text) == prompt.MAX_NOTE and action.mark.text.endswith("…")
+    decision = parse("circle 1\n" * 5 + "key a\n" * 5 + "done", SCREEN)
+    assert (len(decision.actions), decision.end) == (10, "done")
+    assert parse("circle 1\n" * 30, SCREEN).cut
+    assert parse("open Mail\ncircle 1\ndone", SCREEN).cut  # an old number
+
+
+def test_look_at_the_screen_or_the_window():
+    assert parse("look", SCREEN).end == "look"
+    assert parse("Look screen", SCREEN).end == "screens"
 
 
 def test_a_control_under_the_point_is_better_than_the_point():
@@ -266,7 +353,7 @@ def test_pick_drops_nameless_decoration_only():
 
 
 def test_system_prompt_is_short_and_shows_the_escapes_as_written():
-    assert len(prompt.SYSTEM) < 1500
+    assert len(prompt.SYSTEM) < 1950
     assert r"write \n for Enter and \\ for a backslash" in prompt.SYSTEM
 
 

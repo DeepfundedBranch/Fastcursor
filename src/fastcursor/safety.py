@@ -160,6 +160,7 @@ _RUN_TITLES = {"run", "uruchamianie", "uruchom", "ausführen", "exécuter", "eje
 _START_MENU = {"searchhost.exe", "searchapp.exe", "startmenuexperiencehost.exe"}
 _ADDRESS_BAR = re.compile(r"\b(?:address|adres\w*|direcciones|direcci[oó]n)\b")
 
+UNKNOWN = "Unknown target"
 _FORBIDDEN = {"ctrl+alt+delete", "win+l"}
 _LAUNCHERS = {"win+r", "win+x"}
 _PASTE_KEYS = {"ctrl+v", "ctrl+shift+v", "shift+insert"}
@@ -167,11 +168,14 @@ MEDIA_KEYS = frozenset("playpause nexttrack prevtrack volumeup volumedown volume
 _GLOBAL_KEYS = MEDIA_KEYS | {"esc", "alt+f4", "alt+tab", "alt+shift+tab", "ctrl+shift+esc", "printscreen"}
 
 
-def check(step: Step, element: Element | None, window: WindowInfo | None, url: str, source: str) -> str | None:
+def check(
+    step: Step, element: Element | None, window: WindowInfo | None, url: str, source: str, free: bool = False
+) -> str | None:
     """The question to ask before this step, or None. Raises Blocked when the step must not happen.
 
     `element` is what the step acts on: for keys the focused element. `window` is the window in front.
     `url` is the page address when the step acts on the dedicated Chrome, else "".
+    `free`: the user has allowed targets in this window that nobody can recognise.
     """
     if step.action == "navigate" and not _is_web(step.text):
         raise Blocked("Only http and https addresses can be opened.")
@@ -196,11 +200,13 @@ def check(step: Step, element: Element | None, window: WindowInfo | None, url: s
     elif step.action == "click":
         kind = _press_risk(element, window, source) if step.button == "left" else None
         if element is None and source == CLAUDE:  # Claude saw it on a screenshot, the rules see nothing there
-            kind = "Unknown target"
+            kind = UNKNOWN
     elif step.action == "type":
         kind = _text_risk(step.text, element, window, url, source)
     else:
         kind = _key_risk(keys, element, window, url, source)
+    if free and kind == UNKNOWN:
+        return None
     return f"{kind}? {_describe(step, keys, element)}{_place(window, url)}." if kind else None
 
 
@@ -226,10 +232,28 @@ def check_drag(
     return f"{kind}? Drag {_name(element)} {end}{_place(window, url)}."
 
 
+def check_stroke(
+    step: Step, under: list[Element], window: WindowInfo | None, url: str, source: str, free: bool
+) -> str | None:
+    """The same for a line that is drawn. `under` is everything that lies where the button goes up."""
+    if window and window.app in _SHELLS:
+        if source == CLAUDE:
+            raise Blocked("Claude must not use a command line.")
+        kind = "Use a command line"
+    elif _is_settings(window, url):
+        kind = "Change system settings"
+    else:
+        risks = (_drop_risk(e, window, source) for e in under)
+        kind = next((risk for risk in risks if risk and risk != UNKNOWN), None)
+        if not kind and source == CLAUDE and not free:
+            kind = UNKNOWN
+    return f"{kind}? {step.describe()}{_place(window, url)}." if kind else None
+
+
 def _drop_risk(element: Element, window: WindowInfo | None, source: str) -> str | None:
     name = label(element)
     if not name:
-        return "Unknown target" if source == CLAUDE else None
+        return UNKNOWN if source == CLAUDE else None
     if _BIN.search(name) and len(name.split()) <= _MAX_WORDS:
         return "Delete"
     return _button_risk(name, element, window, element.role in BUTTONS)
@@ -359,7 +383,7 @@ def _press_risk(element: Element | None, window: WindowInfo | None, source: str)
         return None
     is_button, name = element.role in BUTTONS, label(element)
     if is_button and not name:
-        return "Unknown target" if source == CLAUDE else None
+        return UNKNOWN if source == CLAUDE else None
     return _button_risk(name, element, window, is_button)
 
 
@@ -380,7 +404,7 @@ def _text_risk(text: str, element: Element | None, window: WindowInfo | None, ur
         return None
     if kind := _submit_risk(element, window) or ("Send" if _enter_sends(element, window, url) else None):
         return kind
-    return "Unknown target" if element is None and source != BUILTIN else None
+    return UNKNOWN if element is None and source != BUILTIN else None
 
 
 def _key_risk(keys: str, element: Element | None, window: WindowInfo | None, url: str, source: str) -> str | None:
@@ -403,7 +427,7 @@ def _key_risk(keys: str, element: Element | None, window: WindowInfo | None, url
     if keys == "enter" and _enter_sends(element, window, url):
         return "Send"
     # Nobody knows what gets this key. The user who typed "press enter" does.
-    return "Unknown target" if presses(keys) and element is None and source != BUILTIN else None
+    return UNKNOWN if presses(keys) and element is None and source != BUILTIN else None
 
 
 def _enter_sends(element: Element | None, window: WindowInfo | None, url: str) -> bool:

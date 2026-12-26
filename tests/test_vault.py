@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from fastcursor.errors import RouteError
-from fastcursor.model import ACTIONS, CHROME, DIRECTIONS, WINDOWS, Route, Step, Target
+from fastcursor.model import ACTIONS, CHROME, DIRECTIONS, WINDOWS, Route, Step, Target, stroke
 from fastcursor.vault import RouteStore, dump, parse, safe_name
 
 SEARCH = Route(
@@ -113,6 +113,10 @@ def test_every_field_survives_in_many_combinations():
                 return Step(action, target(), amount=rnd.randint(1, 100), button=rnd.choice(["left", "right"]))
             case "wait_for":
                 return Step(action, target())
+            case "draw":
+                where = Target(window="Paint " + rnd.choice(NASTY), app="mspaint.exe", surface=surface or WINDOWS)
+                text = rnd.choice(["line 10 20, 30.5 40", "curve 0 0, 50 50, 100 0"])
+                return Step(action, replace(where, point=stroke(text)[0]), text)
             case "drag":
                 what, onto = replace(target(), point=None), replace(target(), point=None)
                 if rnd.random() < 0.5:
@@ -408,3 +412,26 @@ def test_readers_always_see_a_whole_list(store):
     stop.set()
     reader.join()
     assert len(store.routes) == 21 and seen
+
+
+def test_a_drawing():
+    step = Step("draw", Target(window="Paint", app="mspaint.exe", point=(0.1, 0.2)), "curve 10 20, 30 40")
+    text = dump(Route("r", "draw it", [step]))
+    assert "- draw: curve 10 20, 30 40\n  into: {window: Paint, app: mspaint.exe}\n" in text
+    assert parse(text, "r.md").steps == [step]
+
+
+@pytest.mark.parametrize(
+    "step, problem",
+    [
+        ("- draw: line 10 20", "2 to 60 points"),
+        ("- draw: line 10 20, 300 20\n  into: {window: Paint}", "2 to 60 points"),
+        ("- draw: line 10 20, 30 20", 'needs "into"'),
+        ("- draw: line 10 20, 30 20\n  into: {}", 'needs "into"'),
+        ("- draw: line 10 20, 30 20\n  into: {role: button}", 'needs "into"'),
+        ("- draw: line 10 20, 30 20\n  into: {window: P}\n  amount: 2", "amount"),
+    ],
+)
+def test_bad_drawings(step, problem):
+    with pytest.raises(RouteError, match=problem):
+        parse(f"---\ncommand: draw it\n---\n\n## Steps\n\n```yaml\n{step}\n```\n", "r.md")

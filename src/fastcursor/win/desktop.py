@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import contextlib
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import AbstractContextManager
 from typing import Any
 
 from ..errors import ActionFailed, Blocked, NotAnswering, TargetNotFound
-from ..interfaces import Browser
+from ..interfaces import PICTURE_SIDE, Browser
 from ..model import WINDOWS, AppEntry, Element, Monitor, RecordedEvent, Target, WindowInfo
 from . import apps, processes, screen, windows
 from . import input as user_input
@@ -145,8 +145,12 @@ class WindowsDesktop:
     def _in_dialog(self, element: Element | None, window: WindowInfo | None) -> Element | None:
         return self.uia.in_dialog(element, window, windows.is_dialog(window.handle)) if element and window else element
 
-    def screenshot(self, max_side: int = 1280) -> bytes:
+    def screenshot(self, max_side: int = PICTURE_SIDE) -> bytes:
         return screen.screenshot(self._front().rect, max_side)
+
+    def screen_pictures(self, max_side: int = PICTURE_SIDE) -> list[bytes]:
+        monitors = sorted(screen.monitors(), key=lambda m: not m.primary)
+        return [screen.screenshot(m.rect, max_side) for m in monitors]
 
     def _element_at(self, x: int, y: int) -> Element | None:
         window = windows.owner_at(x, y)
@@ -234,15 +238,35 @@ class WindowsDesktop:
     ) -> bool:
         for point in (end, start):
             self._check_point(*point)
-        window = self._front()
+        keep_up = self._keep_up()
 
         def program_catches_up() -> None:
-            if not windows.catches_up(window.handle):
-                raise ActionFailed(f'The window "{window.title}" does not answer, so nothing was dropped.')
+            keep_up()
             if catch_up:
                 catch_up()
 
         return user_input.drag(start, end, go_on, program_catches_up)
+
+    def stroke(
+        self,
+        points: Sequence[tuple[int, int]],
+        go_on: Callable[[], bool],
+        catch_up: Callable[[], None] | None = None,
+    ) -> bool:
+        for point in points:
+            self._check_point(*point)
+        keep_up = self._keep_up()
+        return user_input.stroke(points, go_on, keep_up, catch_up or keep_up)
+
+    def _keep_up(self) -> Callable[[], None]:
+        """For the window in front: returns when it has handled the mouse until now."""
+        window = self._front()
+
+        def wait() -> None:
+            if not windows.catches_up(window.handle):
+                raise ActionFailed(f'The window "{window.title}" does not answer to the mouse.')
+
+        return wait
 
     def _problem(self, element: Element, point: tuple[int, int]) -> str:
         """Why a real click at this point would miss the element, else ""."""

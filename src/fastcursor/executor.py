@@ -35,6 +35,8 @@ from .model import (
     DIRECTIONS,
     AppEntry,
     Element,
+    Mark,
+    Rect,
     RunResult,
     Step,
     StepResult,
@@ -42,6 +44,7 @@ from .model import (
     WindowInfo,
     drag_level,
     drag_way,
+    stroke,
 )
 from .steplog import StepLog, scrub
 
@@ -55,6 +58,8 @@ CHROME_NAMES = ("chrome", "google chrome")
 STORE_APP_FRAME = "applicationframehost.exe"  # owns the windows of Store apps
 MIN_APP = 85  # fuzz.ratio
 MIN_TITLE = 80
+# A stroke that begins on one of these would drag it, and drag has its own checks.
+NOT_PAPER = safety.BUTTONS | {"link", "listitem", "treeitem", "tab", "slider"}
 TOGGLES = {"checkbox", "switch", "togglebutton", "radio", "button", "menuitem"}  # their value is "checked" or the like
 
 
@@ -86,6 +91,8 @@ class Executor:
         self._window: WindowInfo | None = None  # in front after the last step
         self._opened: _Opened | None = None  # only for the step after open_app
         self._starting = False  # the first search after open_app has to wait for the program
+        self._free: set[int] = set()  # windows in which Claude may use points without a question for each
+        self._marked = False  # a circle or an area is on the screen
 
     # Public
 
@@ -100,7 +107,7 @@ class Executor:
             yield
             return
         self._in_session = True
-        self._window, self._opened, self._starting = None, None, False
+        self._window, self._opened, self._starting, self._free = None, None, False, set()
         try:
             with self._pointer:
                 yield
@@ -198,6 +205,9 @@ class Executor:
             paused = bool(self.control.checkpoint())
             self._guard()
             _validate(step)
+            if self._marked:  # what it points at can move now
+                self._ui.unmark(notes=False)
+                self._marked = False
             front = self._desktop.foreground()
             opened, self._opened = self._opened, None
             if not step.target and step.action not in NO_WINDOW:
@@ -231,6 +241,43 @@ class Executor:
                 self._settle(surface)
         self._window = self._desktop.foreground()
         return method
+
+    def allow_points(self, window: WindowInfo) -> None:
+        """Ask once whether Claude may click and draw at places of this window that only its picture shows.
+
+        Yes counts for the rest of the command. Everything that the rules do recognise still gets its own question.
+        """
+        if window.handle not in self._free:
+            self.ask(
+                f'Allow Claude to draw and click in "{window.title}" for this command?',
+                "Claude only has a picture of this window. fastcursor cannot tell what it presses there.",
+            )
+            self._free.add(window.handle)
+
+    def mark(self, mark: Mark, element: Element | None = None, area: tuple[float, ...] | None = None) -> None:
+        """Show something to the user. `area` is a part of the window or page: left, top, right, bottom from 0 to 1.
+
+        It presses nothing, so there is no question.
+        """
+        self.control.checkpoint()
+        self._guard()
+        if element or area:
+            surface = self.active()
+            if element:
+                now = self._answer(lambda: _refresh(surface, element, locate.target_for(element))).rect
+                if not now or not now.width or not now.height:
+                    raise ActionFailed(f"{locate.target_for(element).describe()} has no place on the screen.")
+                if surface is self._browser:
+                    width, height = self._browser.size()
+                    area = now.left / width, now.top / height, now.right / width, now.bottom / height
+                else:
+                    mark = replace(mark, rect=now)
+            if not mark.rect:
+                (left, top), (right, bottom) = self._pixels(surface, [area[:2], area[2:]])
+                mark = replace(mark, rect=Rect(left, top, right, bottom))
+            self._marked = True
+        self._ui.mark(mark)
+        self._log.event("mark", kind=mark.kind)
 
     def check_front(self) -> WindowInfo | None:
         """The program in front, after the checks for games and higher rights. Call this before you read the screen.
@@ -296,12 +343,21 @@ class Executor:
         window: WindowInfo | None,
     ) -> str | None:
         url = ""
-        if step.action in ("click", "drag", "type", "key") and (surface is self._browser or self._is_browser(window)):
+        on_page = surface is self._browser or self._is_browser(window)
+        if on_page and step.action in ("click", "drag", "draw", "type", "key"):
             url = self._browser.url()
         if step.action == "drag":
-            under = self._under_pixel(surface, *self._way(surface, step, element, onto)[1])
+            [under] = self._under_pixels(surface, self._way(surface, step, element, onto)[1])
             return safety.check_drag(step, element, [onto, *under] if onto else under, window, url, source)
-        questions = (safety.check(step, e, window, url, source) for e in self._hits(surface, step, element, window))
+        free = window is not None and window.handle in self._free
+        if step.action == "draw":
+            start, *_, end = self._pixels(surface, stroke(step.text))
+            at_start, at_end = self._under_pixels(surface, start, end)
+            if held := next((e for e in at_start if e.role in NOT_PAPER), None):
+                raise ActionFailed(f"The stroke begins on {locate.target_for(held).describe()}. Use drag for that.")
+            return safety.check_stroke(step, at_end, window, url, source, free)
+        hits = self._hits(surface, step, element, window)
+        questions = (safety.check(step, e, window, url, source, free) for e in hits)
         return next(filter(None, questions), None)
 
     def _hits(
@@ -333,11 +389,11 @@ class Executor:
         y = int(window.rect.top + target.point[1] * window.rect.height)
         return [e for e in elements if e.rect is None or e.rect.contains(x, y)]
 
-    def _under_pixel(self, surface: Surface, x: int, y: int) -> list[Element]:
+    def _under_pixels(self, surface: Surface, *pixels: tuple[int, int]) -> list[list[Element]]:
         if surface is self._browser:
-            found = self._browser.element_at(x, y)
-            return [found] if found else []
-        return [e for e in self._answer(surface.elements) if e.rect and e.rect.contains(x, y)]
+            return [[e] if (e := self._browser.element_at(*pixel)) else [] for pixel in pixels]
+        elements = [e for e in self._answer(surface.elements) if e.rect]
+        return [[e for e in elements if e.rect.contains(*pixel)] for pixel in pixels]
 
     def ask(self, question: str, detail: str = "") -> None:
         """Raises Declined when the user says No. The mouse is free to answer."""
@@ -420,7 +476,7 @@ class Executor:
         """The element to act on, once it is there and enabled. None when the step needs none."""
         if step.action == "key" or (step.action == "type" and not target):
             return self._focused(surface, step)
-        if step.action in ("click", "drag", "wait_for") and not target:
+        if step.action in ("click", "drag", "draw", "wait_for") and not target:
             raise ActionFailed(f"{step.action} needs a target.")
         if not target or step.action in NO_WINDOW or step.action == "window":
             return None
@@ -521,6 +577,19 @@ class Executor:
         place = self._browser.place(element, **options)
         return self._desktop.page_point(*place) if place else None
 
+    def _pixels(self, surface: Surface, points: Sequence[tuple[float, float]]) -> list[tuple[int, int]]:
+        """Points of the window or page, given as fractions, on the screen."""
+        if surface is self._browser:
+            width, height = self._browser.size()
+            left, top = self._desktop.page_point(0, 0, width, height)
+            right, bottom = self._desktop.page_point(width, height, width, height)
+        else:
+            front = self._desktop.foreground()
+            if not front or not front.rect:
+                raise ActionFailed("No window is in front.")
+            left, top, right, bottom = front.rect.left, front.rect.top, front.rect.right, front.rect.bottom
+        return [(int(left + x * (right - left)), int(top + y * (bottom - top))) for x, y in points]
+
     def _way(
         self, surface: Surface, step: Step, element: Element, onto: Element | None
     ) -> tuple[tuple[int, int], tuple[int, int]]:
@@ -583,10 +652,13 @@ class Executor:
             if pixel and step.action == "click":
                 return self._desktop.click_at(*pixel, step.button, step.amount)
         match step.action:
-            case "drag":
+            case "drag" | "draw":
                 page = surface is self._browser
                 catch_up = partial(self._browser.catch_up, lambda: not self._go_on()) if page else None
-                done = self._desktop.drag(*self._way(surface, step, element, onto), self._go_on, catch_up)
+                if step.action == "draw":
+                    done = self._desktop.stroke(self._pixels(surface, stroke(step.text)), self._go_on, catch_up)
+                else:
+                    done = self._desktop.drag(*self._way(surface, step, element, onto), self._go_on, catch_up)
                 surface.mark()  # what the drop changes comes after this moment
                 return "send_input" if done else ""
             case "open_app":
@@ -678,6 +750,8 @@ def _validate(step: Step) -> None:
             raise ActionFailed("Only elements can be dragged.")
         case "drag" if not step.onto and drag_level(step.text) is None and not drag_way(step.text):
             raise ActionFailed(f"{step.text!r} is not a place to drag to.")
+        case "draw" if not _is_point(step.target) or not stroke(step.text):
+            raise ActionFailed(f"{step.text!r} is not a line that can be drawn.")
         case "scroll" if step.text not in DIRECTIONS:
             raise ActionFailed(f"{step.text!r} is not a direction.")
         case "window" if step.text not in WINDOW_COMMANDS:

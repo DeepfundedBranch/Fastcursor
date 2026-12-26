@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Drawing page</title>
+<style>
+  body { margin: 0; overflow: hidden; }
+  canvas { position: fixed; inset: 0; touch-action: none; background: #fff; }
+  #log { display: none; }
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+<p id="log">[]</p>
+<script>
+  // A simple drawing program: it only knows the places that each event tells, without the ones between them.
+  const canvas = document.getElementById('canvas'), pen = canvas.getContext('2d'), strokes = [];
+  canvas.width = innerWidth;
+  canvas.height = innerHeight;
+  pen.lineWidth = 3;
+  const add = event => {
+    strokes.at(-1).push([event.clientX, event.clientY]);
+    pen.lineTo(event.clientX, event.clientY);
+    pen.stroke();
+  };
+  canvas.onpointerdown = event => { strokes.push([]); pen.beginPath(); add(event); };
+  canvas.onpointermove = event => { if (event.buttons) add(event); };
+  canvas.onpointerup = event => { add(event); document.getElementById('log').textContent = JSON.stringify(strokes); };
+</script>
+</body>
+</html>

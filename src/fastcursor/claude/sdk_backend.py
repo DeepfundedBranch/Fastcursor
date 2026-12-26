@@ -18,7 +18,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import Callable, Coroutine, Mapping, Sequence
 from concurrent import futures
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -149,7 +149,7 @@ class SdkBackend:
         *,
         tier: str,
         new: bool = False,
-        image: bytes | None = None,
+        images: Sequence[bytes] = (),
         stop: Callable[[], bool] | None = None,
     ) -> Reply:
         if until := self._usage.limit_until:
@@ -158,7 +158,7 @@ class SdkBackend:
                 f"fastcursor calls Claude again after {_clock(until)}.",
                 until,
             )
-        future = self._submit(self._ask(prompt, tier, new, image))
+        future = self._submit(self._ask(prompt, tier, new, images))
         while not futures.wait([future], timeout=STOP_CHECK_S).done:
             if stop and stop():
                 future.cancel()  # _ask interrupts Claude and drops the conversation
@@ -245,7 +245,7 @@ class SdkBackend:
             stderr=log.debug,
         )
 
-    async def _ask(self, prompt: str, tier: str, new: bool, image: bytes | None) -> Reply:
+    async def _ask(self, prompt: str, tier: str, new: bool, images: Sequence[bytes]) -> Reply:
         from claude_agent_sdk import CLIConnectionError, CLINotFoundError, ProcessError
 
         self._asking = True
@@ -253,7 +253,7 @@ class SdkBackend:
             async with asyncio.timeout(CALL_LIMIT_S):
                 new = new or self._client is None
                 try:
-                    return await self._exchange(prompt, tier, new, image)
+                    return await self._exchange(prompt, tier, new, images)
                 except CLINotFoundError:
                     raise
                 except (CLIConnectionError, ProcessError):
@@ -261,7 +261,7 @@ class SdkBackend:
                         raise
                     log.debug("the waiting process was gone, starting another", exc_info=True)
                     self._drop()
-                    return await self._exchange(prompt, tier, new, image)
+                    return await self._exchange(prompt, tier, new, images)
         except FastcursorError:
             raise
         except TimeoutError as e:
@@ -278,7 +278,7 @@ class SdkBackend:
         finally:
             self._asking = False
 
-    async def _exchange(self, prompt: str, tier: str, new: bool, image: bytes | None) -> Reply:
+    async def _exchange(self, prompt: str, tier: str, new: bool, images: Sequence[bytes]) -> Reply:
         from claude_agent_sdk import AssistantMessage, RateLimitEvent, TextBlock
 
         start = time.perf_counter()
@@ -295,7 +295,7 @@ class SdkBackend:
         if tier != self._tier:
             await client.set_model(MODELS[tier])
             self._tier = tier
-        await client.query(_with_image(prompt, image) if image else prompt)
+        await client.query(_with_images(prompt, images) if images else prompt)
         self._usage.add(tier)
 
         texts: list[str] = []
@@ -383,10 +383,9 @@ def _error(kind: str, text: str, limit: RateLimitInfo | None) -> ClaudeUnavailab
     return ClaudeUnavailable(f"Claude could not answer: {text}.")
 
 
-async def _with_image(prompt: str, image: bytes):
-    data = base64.b64encode(image).decode()
-    source = {"type": "base64", "media_type": "image/jpeg", "data": data}
-    content = [{"type": "image", "source": source}, {"type": "text", "text": prompt}]
+async def _with_images(prompt: str, images: Sequence[bytes]):
+    sources = ({"type": "base64", "media_type": "image/jpeg", "data": base64.b64encode(i).decode()} for i in images)
+    content = [*({"type": "image", "source": source} for source in sources), {"type": "text", "text": prompt}]
     yield {"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": None}
 
 

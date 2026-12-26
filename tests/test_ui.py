@@ -10,8 +10,8 @@ import pytest
 
 from fastcursor.control import RunControl
 from fastcursor.interfaces import RouteForm
-from fastcursor.model import Rect, Status
-from fastcursor.ui import win_style, window
+from fastcursor.model import Mark, Rect, Status
+from fastcursor.ui import marks, win_style, window
 from fastcursor.ui.dialogs import IGNORE_S
 from fastcursor.ui.tk_ui import TkUI
 
@@ -62,7 +62,7 @@ class Rig:
         self.asked: list[str] = []
         self.ui = TkUI(self.control, self._command, self._suggest)
         self.box, self.panel, self.sign = self.ui._box, self.ui._panel, self.ui._sign
-        self.dialog, self.form = self.ui._dialog, self.ui._form
+        self.dialog, self.form, self.marks = self.ui._dialog, self.ui._form, self.ui._marks
         _alive.append(self.ui)
 
     def _command(self, text):
@@ -451,6 +451,121 @@ def test_the_listening_sign(run):
         assert rig.texts(rig.ui._listening) == ["● Listening"]
         rig.ui.set_listening(False)
         assert not rig.texts(rig.ui._listening)
+
+    run(body)
+
+
+# Marks
+
+
+def drawn(rig):
+    """The texts of the marks, and how many circles and areas there are."""
+
+    def look():
+        areas, lines = (layer.canvas for layer in rig.marks.layers)
+        kinds = [lines.type(i) for i in lines.find_all()]
+        texts = [lines.itemcget(i, "text") for i in lines.find_all() if lines.type(i) == "text"]
+        return texts, (kinds.count("oval") + kinds.count("polygon")) // 2, len(areas.find_all())
+
+    return rig.tk(look)
+
+
+def test_marks_are_shown_and_taken_away(run):
+    def body(rig):
+        rig.ui.mark(Mark("note", "Press Save"))
+        rig.ui.mark(Mark("circle", "Here", Rect(100, 100, 180, 130)))
+        rig.ui.mark(Mark("circle", "", Rect(100, 300, 500, 330)))  # long, so its ends are round
+        rig.ui.mark(Mark("highlight", "", Rect(100, 400, 200, 430)))
+        assert drawn(rig) == (["Claude", "Press Save", "Claude", "Here"], 2, 1)
+        assert all(layer.visible for layer in rig.marks.layers)
+        rig.ui.unmark(notes=False)
+        assert drawn(rig) == (["Claude", "Press Save"], 0, 0)
+        assert not rig.marks.layers[0].visible
+        rig.ui.unmark()
+        assert drawn(rig) == ([], 0, 0) and not any(layer.visible for layer in rig.marks.layers)
+
+    run(body)
+
+
+def test_the_window_of_the_marks_is_where_they_are(run):
+    def body(rig):
+        rig.ui.mark(Mark("highlight", "", Rect(100, 200, 300, 260)))
+        layer = rig.marks.layers[0]
+        place = rig.tk(lambda: (layer.top.winfo_rootx(), layer.top.winfo_rooty(), layer.top.winfo_width()))
+        assert place == (95, 195, 210)
+        # The same point on the canvas and on the screen.
+        assert rig.tk(lambda: (layer.canvas.canvasx(5), layer.canvas.canvasy(5))) == (100, 200)
+
+    run(body)
+
+
+@pytest.mark.parametrize("area", [Rect(0, 0, 60, 20), Rect(900, 700, 1020, 766), Rect(0, 0, 1024, 768)])
+def test_the_text_of_a_mark_stays_on_the_monitor(run, monkeypatch, area):
+    monkeypatch.setattr(win_style, "monitor_at", lambda window, x, y: (Rect(0, 0, 1024, 728), 1.0))
+
+    def body(rig):
+        text = "A long text that needs more than one line, because it explains what this button does."
+        for kind in ("circle", "highlight", "note"):
+            box = rig.tk(lambda kind=kind: rig.marks._text(Mark(kind, text, area), area, 0, [])).box
+            assert box.left >= 0 and box.top >= 0 and box.right <= 1024 and box.bottom <= 728
+
+    run(body)
+
+
+def test_texts_of_neighbours_do_not_cover_each_other(run):
+    def body(rig):
+        for x in (300, 340, 380):
+            rig.ui.mark(Mark("circle", "One of three buttons", Rect(x, 300, x + 24, 324)))
+
+        def frames():
+            canvas = rig.marks.layers[1].canvas
+            return [Rect(*map(int, canvas.coords(i))) for i in canvas.find_all() if canvas.type(i) == "rectangle"]
+
+        one, two, three = rig.tk(frames)
+        assert not any(marks._overlap(a, b) for a, b in ((one, two), (two, three), (one, three)))
+
+    run(body)
+
+
+def test_marks_go_away_by_themselves(run, monkeypatch):
+    monkeypatch.setattr(marks, "SHOW_MS", 0)
+    monkeypatch.setattr(marks, "reading_ms", lambda text: 150)
+
+    def body(rig):
+        rig.ui.mark(Mark("note", "Press Save"))
+        assert drawn(rig)[0]
+        wait_for(lambda: not rig.marks.shown)
+        assert drawn(rig) == ([], 0, 0)
+
+    run(body)
+
+
+def test_marks_of_a_window_that_moves_go_away(run, monkeypatch):
+    front = [(7, Rect(0, 0, 500, 500))]
+    monkeypatch.setattr(marks, "_front", lambda: front[0])
+
+    def body(rig):
+        rig.ui.mark(Mark("note", "Press Save"))
+        rig.ui.mark(Mark("circle", "", Rect(100, 100, 180, 130)))
+        time.sleep(0.5)
+        assert len(rig.marks.shown) == 2
+        front[0] = (7, Rect(10, 0, 510, 500))
+        wait_for(lambda: len(rig.marks.shown) == 1)
+        assert rig.marks.shown == [Mark("note", "Press Save")]
+
+    run(body)
+
+
+@pytest.mark.parametrize("status", [Status(state="running", started=2.0), Status(state="stopped", started=1.0)])
+def test_the_next_command_and_stop_take_the_marks_away(run, status):
+    def body(rig):
+        rig.ui.status(Status(state="running", started=1.0))
+        rig.ui.mark(Mark("note", "Press Save"))
+        rig.ui.status(Status(state="running", started=1.0, step="Click"))
+        rig.ui.status(Status(state="done", started=1.0))
+        assert drawn(rig)[0]
+        rig.ui.status(status)
+        assert drawn(rig) == ([], 0, 0)
 
     run(body)
 

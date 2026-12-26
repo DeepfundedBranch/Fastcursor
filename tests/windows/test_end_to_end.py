@@ -7,6 +7,8 @@ interface works here. The app in a process of its own is this file started as a 
 from __future__ import annotations
 
 import ctypes
+import io
+import math
 import os
 import re
 import shutil
@@ -22,6 +24,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image, ImageGrab
 
 if __name__ == "__main__":  # started by AppProcess, without pytest and its paths
     sys.path[:0] = [str(Path(__file__).parents[1])]
@@ -36,7 +39,7 @@ from fastcursor.app import TAP_S, App
 from fastcursor.chrome import Chrome, find_chrome
 from fastcursor.claude.usage import Usage
 from fastcursor.errors import FastcursorError
-from fastcursor.model import Element, Route, RunResult, Step, StepResult
+from fastcursor.model import Element, Route, RunResult, Step, StepResult, stroke
 from fastcursor.voice import Recognizer, Voice, installed
 from fastcursor.win import create_desktop, processes, winapi
 from fastcursor.win import input as sent
@@ -462,6 +465,82 @@ def fill_the_page(p: Player) -> None:
     p.open_notepad()
     p.app.submit("fill the page")
     wait_until(lambda: p.step_number() >= 5, "the fifth step")
+
+
+def colour(x: int, y: int) -> tuple[int, int, int]:
+    return ImageGrab.grab((x, y, x + 1, y + 1), include_layered_windows=True).getpixel((0, 0))[:3]
+
+
+def test_marks_on_notepad(tmp_path, play, picture):
+    where = "{role:edit|document}"
+    reply = f"circle {where} Type here\nhighlight {where}\nnote First type a name, then save.\ndone"
+
+    def story(p) -> None:
+        p.open_notepad()
+        front, editor = p.desktop.foreground(), p.editor().rect
+        x, y = editor.center
+        before = colour(x, y)
+        without = p.desktop.screenshot()
+        p.done("where do i type")
+        layers = p.ui._marks.layers
+        wait_until(lambda: all(layer.visible for layer in layers), "the marks on the screen")
+        wait_until(lambda: colour(x, y) != before, "the coloured area on the screen")
+        red, green, blue = colour(x, y)
+        assert before == (255, 255, 255) and red > 240 and green > 230 and blue < 200, (red, green, blue)
+        picture("marks", ImageGrab.grab(include_layered_windows=True))
+        # The marks are no part of what Claude sees of the program.
+        assert colour(x, y) != before and p.desktop.screenshot() == without
+
+        # They are on top, and the mouse does not see them.
+        assert winapi.GetForegroundWindow() == front.handle
+        assert p.desktop.click_point((0.5, 0.5)) == "send_input"
+        assert winapi.GetForegroundWindow() == front.handle and p.ui._marks.shown
+        type_keys("ab")
+        p.wait_for_text("ab")
+
+        # Everything that belongs to a place goes with the window.
+        p.desktop.window_command(front, "minimize")
+        wait_until(lambda: [m.kind for m in p.ui._marks.shown] == ["note"], "the marks of the window gone")
+        p.app.submit("something else")
+        p.end()
+        wait_until(lambda: not p.ui._marks.shown, "the note gone")
+
+    play(make_app(tmp_path, [reply, "fail no"]), story)
+
+
+@pytest.mark.skipif(not shutil.which("mspaint"), reason="Paint is not installed")
+def test_a_drawing_in_paint(tmp_path, play, picture):
+    house = [
+        "look",
+        "draw 40 85, 40 60, 60 60, 60 85, 40 85\ndraw 38 60, 50 45, 62 60\n"
+        "curve 70 50, 73 45, 70 40, 67 45, 70 50\nlook",
+        "done Drawn.",
+    ]
+
+    def story(p) -> None:
+        p.app.submit("open paint")
+        p.end(60)
+        p.desktop.window_command(p.desktop.foreground(), "maximize")
+        time.sleep(1)
+        before = Image.open(io.BytesIO(p.desktop.screenshot()))
+        p.app.submit("draw a house")
+        wait_until(lambda: p.front_is(p.ui._dialog), "the question about drawing", 30)
+        assert "draw and click" in p.on_tk(lambda: p.ui._dialog._question._question)
+        time.sleep(0.4)
+        sent.press("y")
+        result = p.end(60)
+        after = Image.open(io.BytesIO(p.desktop.screenshot()))
+        picture("paint", after)
+        assert (result.outcome, result.error) == ("done", "")
+        changed = [
+            (x, y) for x in range(after.width) for y in range(after.height)
+            if sum(abs(a - b) for a, b in zip(before.getpixel((x, y)), after.getpixel((x, y)), strict=True)) > 200
+        ]  # fmt: skip
+        for shape in house[1].replace("draw", "line").splitlines()[:3]:
+            way = [(x * after.width, y * after.height) for x, y in stroke(shape)]
+            assert all(min(math.dist(point, c) for c in changed) < 4 for point in way), shape
+
+    play(make_app(tmp_path, house), story)
 
 
 def test_moving_the_mouse_pauses_and_resume_continues(tmp_path, play):

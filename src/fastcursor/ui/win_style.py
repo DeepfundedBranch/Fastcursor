@@ -19,7 +19,7 @@ if sys.platform == "win32":
     GA_ROOT = 2
     GWL_EXSTYLE, GWLP_WNDPROC = -20, -4
     WM_MOUSEACTIVATE, MA_NOACTIVATE = 0x21, 3
-    WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE = 0x80, 0x08000000
+    WS_EX_TRANSPARENT, WS_EX_TOOLWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE = 0x20, 0x80, 0x80000, 0x08000000
     MONITOR_DEFAULTTONEAREST = 2
     DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND = 20, 33, 2
 
@@ -37,6 +37,7 @@ if sys.platform == "win32":
     _user32, _shcore, _dwmapi = ctypes.WinDLL("user32"), ctypes.WinDLL("shcore"), ctypes.WinDLL("dwmapi")
 
     _get_foreground = _bind(_user32, "GetForegroundWindow", w.HWND)
+    _window_rect = _bind(_user32, "GetWindowRect", w.BOOL, w.HWND, w.LPRECT)
     _set_foreground = _bind(_user32, "SetForegroundWindow", w.BOOL, w.HWND)
     _ancestor = _bind(_user32, "GetAncestor", w.HWND, w.HWND, w.UINT)
     _get_long = _bind(_user32, "GetWindowLongPtrW", ctypes.c_ssize_t, w.HWND, ctypes.c_int)
@@ -68,6 +69,15 @@ if sys.platform == "win32":
 
     def foreground() -> int:
         return _get_foreground() or 0
+
+    def rect(hwnd: int) -> Rect | None:
+        r = w.RECT()
+        return Rect(r.left, r.top, r.right, r.bottom) if _window_rect(hwnd, r) else None
+
+    def click_through(hwnd: int) -> None:
+        """The mouse does not see the window at all: clicks and the wheel go to what is below it."""
+        style = _get_long(hwnd, GWL_EXSTYLE)
+        _set_long(hwnd, GWL_EXSTYLE, style | WS_EX_TRANSPARENT | WS_EX_LAYERED)
 
     def activate(hwnd: int) -> None:
         """Bring a window to the front and give it the keyboard."""
@@ -107,6 +117,11 @@ else:
 
     def foreground() -> int:
         return 0
+
+    def rect(hwnd: int) -> Rect | None:
+        return None
+
+    def click_through(hwnd: int) -> None: ...
 
     def activate(hwnd: int) -> None: ...
 

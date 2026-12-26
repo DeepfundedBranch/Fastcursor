@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import ctypes
+import itertools
 import math
 import threading
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import Future
 
 from .. import keys as key_names
@@ -68,6 +69,8 @@ _GLIDE_S = (0.08, 0.2)  # for a short and for a long way
 _LONG_WAY = 1500  # pixels
 # Programs see a drag only when the pointer moves with the button down, and web browsers need some time to start one.
 _DRAG_S, _DRAG_END_S = 0.35, 0.1
+_STROKE_STEP = 24  # pixels between two movements: at most 3000 per second
+_TURN = math.radians(15)
 
 # Another thread watches the pointer, so each move and what it means for that thread belong together.
 _pointer = threading.RLock()
@@ -148,6 +151,67 @@ def drag(start: tuple[int, int], end: tuple[int, int], go_on: Callable[[], bool]
         let_go()
 
 
+def stroke(
+    points: Sequence[tuple[int, int]],
+    go_on: Callable[[], bool],
+    keep_up: Callable[[], None],
+    show: Callable[[], None],
+) -> bool:
+    """Hold the left button along the points. When go_on() says no, the button goes up on the way: going back to the
+    start would draw one more line. Then the answer is False.
+
+    A slow program only sees where the pointer is when it looks, and would cut the corners. keep_up() returns when it
+    has seen the last movement. show() can take longer, so it is only for the start, the turns and the end.
+    """
+    global _held_from
+    for point in points:
+        _check_on_screen(*point)
+    if not go_on():
+        return False
+    try:
+        with _pointer:
+            _held_from = points[0]
+            _point_and_send(*points[0], [_mouse(_button("left")[0])])
+        if not _follow(_along(points, keep_up, show), go_on):
+            return False
+        with _pointer:
+            if not _held_from:  # the app closes
+                return False
+            _point_and_send(*points[-1], [_mouse(_button("left")[1])])
+            _held_from = None
+        return True
+    finally:
+        let_go()
+
+
+def _along(
+    points: Sequence[tuple[int, int]], keep_up: Callable[[], None], show: Callable[[], None]
+) -> Iterator[tuple[int, int]]:
+    global _held_from
+    show()
+    turned, before = 0.0, None  # since the last show(), and the direction
+    for start, end in itertools.pairwise(points):
+        if start == end:
+            continue
+        direction = math.atan2(end[1] - start[1], end[0] - start[0])
+        turned += abs(math.remainder(direction - before, math.tau)) if before is not None else 0
+        before = direction
+        if turned >= _TURN:
+            show()
+            turned = 0.0
+        steps = math.ceil(math.dist(start, end) / _STROKE_STEP)
+        for n in range(1, steps + 1):
+            place = tuple(round(s + (e - s) * n / steps) for s, e in zip(start, end, strict=True))
+            with _pointer:
+                if not _held_from:  # the app closes
+                    return
+                _held_from = place
+            yield place
+            keep_up()
+            time.sleep(_GLIDE_STEP_S)
+    show()
+
+
 def _in_background(work: Callable[[], None]) -> Future[None]:
     answer: Future[None] = Future()
 
@@ -171,31 +235,43 @@ def let_go() -> None:
 
 
 def _glide(x: int, y: int, go_on: Callable[[], bool], seconds: float) -> bool:
-    """What the user moves in the meantime is added to the way and not to `_left_at`: the pointer guard must see it."""
-    global _left_at
     _check_on_screen(x, y)
-    begin, came_from = time.perf_counter(), cursor()
-    planned, aside = deque([came_from], 3), (0, 0)  # the last places of the way
-    sent = deque([came_from], 3)  # and where the pointer went, with the movement of the user
+    return _follow(_eased(cursor(), (x, y), seconds), go_on)
+
+
+def _eased(start: tuple[int, int], end: tuple[int, int], seconds: float) -> Iterator[tuple[int, int]]:
+    begin = time.perf_counter()
     while True:
-        if not go_on():
-            return False
         passed = time.perf_counter() - begin
         part = min(1.0, passed / seconds)
         part = part * part * (3 - 2 * part)  # slow at both ends
+        yield round(start[0] + (end[0] - start[0]) * part), round(start[1] + (end[1] - start[1]) * part)
+        if passed >= seconds:
+            return
+        time.sleep(_GLIDE_STEP_S)
+
+
+def _follow(way: Iterator[tuple[int, int]], go_on: Callable[[], bool]) -> bool:
+    """Move the pointer from place to place. `way` also does the waiting. False when go_on() said no on the way.
+
+    What the user moves in the meantime is added to the way and not to `_left_at`: the pointer guard must see it.
+    """
+    global _left_at
+    came_from = cursor()
+    planned, aside = deque([came_from], 3), (0, 0)  # the last places of the way
+    sent = deque([came_from], 3)  # and where the pointer went, with the movement of the user
+    for place in way:
+        if not go_on():
+            return False
         with _pointer:
             now = cursor()
             if now not in sent:  # an older place means that the last moves have not arrived yet
                 aside = (now[0] - planned[-1][0], now[1] - planned[-1][1])
-            planned.append(
-                (round(came_from[0] + (x - came_from[0]) * part), round(came_from[1] + (y - came_from[1]) * part))
-            )
-            sent.append((planned[-1][0] + aside[0], planned[-1][1] + aside[1]))
+            planned.append(place)
+            sent.append((place[0] + aside[0], place[1] + aside[1]))
             _left_at = tuple(planned)
             _send([_move(*sent[-1])])
-        if passed >= seconds:
-            return go_on()
-        time.sleep(_GLIDE_STEP_S)
+    return go_on()
 
 
 def wheel(direction: str, amount: int, x: int | None = None, y: int | None = None) -> None:
