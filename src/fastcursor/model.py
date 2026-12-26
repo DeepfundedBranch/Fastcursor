@@ -1,0 +1,255 @@
+"""Data types shared by every module. No logic that depends on a platform."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
+from typing import Any
+from urllib.parse import quote
+
+WINDOWS = "windows"
+CHROME = "chrome"
+
+ACTIONS = ("open_app", "switch_window", "navigate", "click", "type", "key", "scroll", "wait_for", "window")
+DIRECTIONS = ("up", "down", "left", "right")
+
+_PARAM = re.compile(r"\{([a-z][a-z0-9_]*)\}")
+
+
+def params_in(text: str) -> list[str]:
+    """Names of the {parameters} in text, in order, without repeats."""
+    return list(dict.fromkeys(_PARAM.findall(text)))
+
+
+def fill(text: str, params: Mapping[str, str]) -> str:
+    """Replace {name} with its value. Unknown names raise KeyError. Values are never expanded again."""
+    return _PARAM.sub(lambda m: params[m[1]], text)
+
+
+@dataclass(frozen=True, slots=True)
+class Rect:
+    """Physical screen pixels. The virtual desktop can have negative coordinates."""
+
+    left: int
+    top: int
+    right: int
+    bottom: int
+
+    @property
+    def width(self) -> int:
+        return self.right - self.left
+
+    @property
+    def height(self) -> int:
+        return self.bottom - self.top
+
+    @property
+    def center(self) -> tuple[int, int]:
+        return (self.left + self.right) // 2, (self.top + self.bottom) // 2
+
+    def contains(self, x: int, y: int) -> bool:
+        return self.left <= x < self.right and self.top <= y < self.bottom
+
+
+@dataclass(slots=True)
+class Element:
+    """One thing on the screen, as read from UI Automation or from a web page."""
+
+    role: str  # lower case ARIA-like name: button, edit, link, checkbox, combobox, listitem, menuitem, tab, ...
+    name: str
+    automation_id: str = ""  # UI Automation AutomationId, or the DOM id
+    window: str = ""  # window title, or page title
+    app: str = ""  # process name in lower case, for example "notepad.exe"
+    surface: str = WINDOWS
+    rect: Rect | None = None  # screen pixels on Windows, viewport CSS pixels in Chrome
+    enabled: bool = True
+    focused: bool = False
+    password: bool = False
+    value: str = ""  # never filled for password fields
+    submits: str = ""  # name of the button that Enter presses from here: the default of the form or dialog
+    dialog: str = ""  # text of the dialog that the element is in, for the safety rules, else ""
+    handle: Any = field(default=None, repr=False, compare=False)  # private to the surface that made it
+
+
+@dataclass(frozen=True, slots=True)
+class Target:
+    """How a saved step finds its element again."""
+
+    role: str = ""
+    name: str = ""
+    automation_id: str = ""
+    window: str = ""
+    app: str = ""
+    surface: str = WINDOWS
+    point: tuple[float, float] | None = None  # last resort: fraction (0..1) of the window or viewport
+
+    def fill(self, params: Mapping[str, str]) -> Target:
+        return replace(self, name=fill(self.name, params), window=fill(self.window, params))
+
+    def describe(self) -> str:
+        label = self.name or self.automation_id
+        if label:
+            return f'{self.role or "element"} "{label}"'
+        if self.role:
+            return self.role
+        return f"point {self.point[0]:.0%}, {self.point[1]:.0%}" if self.point else "element"
+
+
+@dataclass(slots=True)
+class Step:
+    """One action. The meaning of `text` depends on the action:
+
+    open_app       app name                 switch_window  window title or app name
+    navigate       http(s) address          type           the text to type
+    key            keys, "ctrl+shift+t"     scroll         up, down, left or right
+    window         minimize, maximize, restore or close (the active window)
+    click, wait_for  not used
+    `amount` is the number of clicks (click) or wheel notches (scroll).
+    """
+
+    action: str
+    target: Target | None = None
+    text: str = ""
+    amount: int = 1
+    button: str = "left"  # left, right or middle
+    replace: bool = False  # type: replace the current content of the field
+    surface: str = ""  # key and scroll: "" means whichever surface is active
+
+    def __post_init__(self) -> None:
+        if self.action not in ACTIONS:
+            raise ValueError(f"unknown action: {self.action!r}")
+
+    def fill(self, params: Mapping[str, str]) -> Step:
+        values = params
+        if self.action == "navigate" and not self.text.startswith("{"):  # "{url}" is a whole address
+            values = {name: quote(value, safe="") for name, value in params.items()}
+        return replace(
+            self,
+            text=fill(self.text, values),
+            target=self.target.fill(params) if self.target else None,
+        )
+
+    def params(self) -> list[str]:
+        t = self.target
+        return params_in(" ".join((self.text, t.name, t.window) if t else (self.text,)))
+
+    def describe(self) -> str:
+        """Short text for the status panel."""
+        where = self.target.describe() if self.target else ""
+        match self.action:
+            case "open_app":
+                return f"Open {self.text}"
+            case "switch_window":
+                return f"Switch to {self.text}"
+            case "navigate":
+                return f"Go to {self.text}"
+            case "click":
+                verb = {"right": "Right-click", "middle": "Middle-click"}.get(self.button, "Click")
+                return f"{'Double-click' if self.amount == 2 else verb} {where}"
+            case "type":
+                shown = self.text if len(self.text) <= 40 else self.text[:39] + "…"
+                return f'Type "{shown}"' + (f" in {where}" if where else "")
+            case "key":
+                return f"Press {self.text}"
+            case "scroll":
+                return f"Scroll {self.text}"
+            case "window":
+                return f"{self.text.capitalize()} the window"
+            case _:
+                return f"Wait for {where}"
+
+
+@dataclass(slots=True)
+class Route:
+    """A saved command. `template` can hold {parameters}: "search {query} on youtube"."""
+
+    name: str
+    template: str
+    steps: list[Step]
+    aliases: list[str] = field(default_factory=list)  # more templates with the same parameters
+    path: str = ""  # file path, "" when not saved yet
+
+    @property
+    def params(self) -> list[str]:
+        return params_in(self.template)
+
+    @property
+    def templates(self) -> list[str]:
+        return [self.template, *self.aliases]
+
+
+@dataclass(frozen=True, slots=True)
+class WindowInfo:
+    handle: int
+    title: str
+    app: str  # process name in lower case
+    pid: int = 0
+    rect: Rect | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AppEntry:
+    name: str
+    launch_id: str  # private to the desktop: an AppUserModelID
+
+
+@dataclass(frozen=True, slots=True)
+class Monitor:
+    rect: Rect
+    scale: float  # 1.0, 1.25, 1.5, ...
+    primary: bool = False
+
+
+@dataclass(slots=True)
+class RecordedEvent:
+    """What the recorder saw. Typed characters are never stored, only the field's text before and after."""
+
+    kind: str  # click, text, key, scroll, window, navigate
+    element: Element | None = None
+    window: WindowInfo | None = None
+    before: str = ""  # text: content of the field before typing
+    after: str = ""  # text: content of the field after typing
+    keys: str = ""  # key: "ctrl+s"
+    direction: str = ""  # scroll
+    amount: int = 1  # clicks or notches
+    button: str = "left"
+    point: tuple[float, float] | None = None  # click: fraction of the window or viewport
+    url: str = ""  # navigate
+
+
+@dataclass(slots=True)
+class StepResult:
+    step: Step
+    ok: bool
+    error: str = ""
+    method: str = ""  # how it was done: invoke, set_value, send_input, cdp, ...
+    ms: dict[str, float] = field(default_factory=dict)  # guard, find, confirm, act, settle, total
+
+
+@dataclass(slots=True)
+class RunResult:
+    ok: bool
+    outcome: str  # done, failed, stopped, declined, blocked
+    results: list[StepResult] = field(default_factory=list)
+    error: str = ""
+
+    @property
+    def steps(self) -> list[Step]:
+        """The steps that worked, in order. This is what gets saved as a route."""
+        return [r.step for r in self.results if r.ok]
+
+
+@dataclass(slots=True)
+class Status:
+    """What the status panel shows. Only facts: no estimates and no invented progress."""
+
+    goal: str = ""
+    step: str = ""
+    step_number: int = 0
+    step_total: int = 0  # 0 when unknown
+    model: str = ""  # "" when Claude is not in use
+    calls_today: int = 0
+    state: str = "idle"  # idle, running, paused, waiting, done, failed, stopped, recording
+    message: str = ""
+    started: float = 0.0  # time.monotonic()

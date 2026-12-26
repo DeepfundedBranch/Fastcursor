@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Inner</title></head>
+<body>
+<button id="b" onclick="this.textContent += '!'">Inside</button><br>
+<input id="t" aria-label="Inner field"><input type="password" aria-label="Inner password" size="6">
+<div style="height:400px"></div><button>Below</button>
+<script>
+  const suffix = location.search ? ' other' : ' same';
+  b.textContent += suffix;
+  t.setAttribute('aria-label', 'Inner field' + suffix);
+  document.querySelector('[type=password]').setAttribute('aria-label', 'Inner password' + suffix);
+</script>
+</body></html>

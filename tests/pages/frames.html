@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Frames</title></head>
+<body>
+<button>Outside</button>
+<iframe src="inner.html" title="same" style="margin:20px;border:5px solid" width="300" height="150"></iframe>
+<script>
+  // The same server under another host name is another site.
+  const other = document.createElement('iframe');
+  other.src = `http://localhost:${location.port}/inner.html?other`;
+  other.width = 300;
+  other.height = 150;
+  document.body.append(other);
+</script>
+</body></html>

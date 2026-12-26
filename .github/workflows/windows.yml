@@ -1,0 +1,55 @@
+# Windows minutes are limited. This runs only when the head commit message contains [windows],
+# or when it is started by hand.
+name: windows
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[windows]')
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e .[dev]
+      - name: Tests
+        run: python -m pytest -v -ra --tb=short --durations=15 -o console_output_style=classic
+      # PowerShell 5.1, as on a normal PC, and folder names with a space and an apostrophe.
+      - name: Install script
+        if: always()
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force "D:\it's my vault" | Out-Null
+          foreach ($run in "install", "update") {
+            powershell -ExecutionPolicy Bypass -File .\install.ps1 -Dir "D:\fast cursor" -Vault "D:\it's my vault\routes" -AllowElevated -NoDoctor
+            if ($LASTEXITCODE -ne 0) { throw "$run failed" }
+          }
+          Get-Content "D:\fast cursor\data\settings.toml" | Select-String vault_dir
+          & "D:\fast cursor\venv\Scripts\fastcursor.exe" --version
+          exit $LASTEXITCODE
+      # The runner is an administrator and has no Claude login, so doctor must report exactly these problems.
+      - name: Doctor
+        if: always()
+        shell: powershell
+        run: |
+          & "D:\fast cursor\venv\Scripts\fastcursor.exe" doctor
+          "exit code: $LASTEXITCODE"
+          exit 0
+      - name: Bench (cloud numbers, not a home PC)
+        if: always()
+        shell: powershell
+        run: |
+          & "D:\fast cursor\venv\Scripts\fastcursor.exe" bench --no-claude
+          exit $LASTEXITCODE

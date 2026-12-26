@@ -1,0 +1,36 @@
+import pytest
+
+from fastcursor import config
+from fastcursor.errors import FastcursorError
+
+
+def test_first_start_creates_editable_files_that_match_the_defaults(tmp_path):
+    settings = config.load(tmp_path / "data")
+    assert (tmp_path / "data" / config.SETTINGS_FILE).exists()
+    plain = config.Settings(data_dir=settings.data_dir, games=settings.games)
+    assert settings == plain
+    assert {"cs2.exe", "faceit.exe", "leagueclient.exe", "league of legends.exe"} <= settings.games
+    assert "steam.exe" not in settings.games
+
+
+def test_user_settings_and_byte_order_mark(tmp_path):
+    (tmp_path / config.SETTINGS_FILE).write_text("vault_dir = 'D:\\Vault\\routes'\nquiet_ms = 80\n", "utf-8-sig")
+    (tmp_path / config.GAMES_FILE).write_text("# mine\nMyGame.exe  # note\n\n", "utf-8")
+    settings = config.load(tmp_path)
+    assert settings.vault_dir == "D:\\Vault\\routes" and settings.quiet_ms == 80
+    assert settings.games == {"mygame.exe"}
+
+
+@pytest.mark.parametrize(
+    "text, message",
+    [
+        ("quiet_ms = 'x'", "quiet_ms"),
+        ("nope = 1", "nope"),
+        ("a = ", "not valid"),
+        ("hotkey = 'ctrl+foo'", "hotkey"),
+    ],
+)
+def test_mistakes_are_explained(tmp_path, text, message):
+    (tmp_path / config.SETTINGS_FILE).write_text(text, "utf-8")
+    with pytest.raises(FastcursorError, match=message):
+        config.load(tmp_path)
