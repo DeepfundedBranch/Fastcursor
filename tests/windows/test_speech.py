@@ -160,7 +160,7 @@ def test_how_the_name_is_written(recognizer, show):
             show(f"voice {number}: {name!r} -> {wrote!r}")
             if wake.after(wrote) is None:
                 missed.append((name, number, wrote))
-    assert not [m for m in missed if m[0] in ("Hey Jarvis", "Jarvis")] and len(missed) <= 3
+    assert not [m for m in missed if m[0] in ("Hey Jarvis", "Jarvis")] and len(missed) <= 2
 
 
 def test_talk_is_no_command_and_costs_little(recognizer, show):

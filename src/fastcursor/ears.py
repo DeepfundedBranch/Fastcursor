@@ -36,7 +36,7 @@ LOUDER, QUIETEST = 2.8, 0.002  # speech is this many times louder than the room,
 log = logging.getLogger(__name__)
 
 # How the speech model writes names that are no English words, or that sound different with an accent.
-SOUNDS = {"jarvis": "(?:dj|j|ch|sh|g|y)[aeiou]+r?[vw][aeiu]+s+"}
+SOUNDS = {"jarvis": "(?:(?:dj|j|ch|sh|g|y)[aeiou]+r[vw][aeiu]+[sz]+e?|jav[aeiu]+s+)"}
 FILLERS = {
     "hey",
     "hay",
