@@ -6,7 +6,7 @@ import json
 import subprocess
 import sys
 import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -33,7 +33,10 @@ PAGE = """<!doctype html><meta charset=utf-8><title>Test page</title><body style
 <button onclick="box.showModal()">Open box</button>
 <dialog id=box aria-label="Account"><p>Close the account?</p>
 <button onclick="box.close();say('yes')">Yes</button></dialog>
-<script>function say(t){fetch('/log?'+encodeURIComponent(t))}</script>"""
+<script>
+let last = Promise.resolve()  // one after the other: a request per letter is too much for the small server
+function say(t){last = last.then(() => fetch('/log?'+encodeURIComponent(t)))}
+</script>"""
 SETTINGS = {
     "browser.shell.checkDefaultBrowser": False,
     "browser.aboutwelcome.enabled": False,
@@ -60,7 +63,7 @@ def page():
         def log_message(self, *args):
             pass
 
-    server = HTTPServer(("127.0.0.1", 0), Site)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Site)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield log, f"http://127.0.0.1:{server.server_port}/"
     server.shutdown()
@@ -93,7 +96,7 @@ def act(desktop, firefox, page):
         element = until(lambda: desktop.find(Target(role=role, name=name)), 15)
         assert element, f"{name} is not there: {until(desktop.elements, 15)}"
         do(element)
-        assert not says or until(lambda: says in log, 15), log
+        assert not says or until(lambda: says in log, 15), f"the page reported {log}"
         return element
 
     return act
@@ -117,8 +120,9 @@ def test_choose_from_a_list(act):
 
 def test_type_and_replace(desktop, act, page):
     act("edit", "Name", lambda e: desktop.type_text("first", e), says="name first")
-    act("edit", "Name", lambda e: desktop.type_text("second", e, replace=True), says="name second")
-    act("edit", "Message", lambda e: desktop.type_text("new text", e, replace=True), says="message new text")
+    for text in ("second", "a third text", "4", "fifth"):
+        act("edit", "Name", lambda e, text=text: desktop.type_text(text, e, replace=True), says=f"name {text}")
+        act("edit", "Message", lambda e, text=text: desktop.type_text(text, e, replace=True), says=f"message {text}")
 
 
 def test_nothing_goes_into_a_password_field(desktop, act, page):
