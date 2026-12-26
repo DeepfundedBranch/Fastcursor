@@ -175,6 +175,7 @@ def make(monkeypatch):
         yield build
 
 
+TIMEOUT = min(uia._TIMEOUTS)
 _INTERFACES = {f"IUIAutomation{name}Pattern": None for name in uia.PATTERNS}
 
 
@@ -306,12 +307,17 @@ def test_the_window_is_a_dialog(make):
     assert reader.in_dialog(plain, WINDOW, is_dialog=True) == field
 
 
-def test_a_dialog_inside_the_window(make):
+@pytest.mark.parametrize("marks", [
+    {uia._IS_DIALOG: True},
+    {uia._FRAMEWORK: "Gecko", uia._WEB_ROLE: "dialog"},
+    {uia._FRAMEWORK: "Gecko", uia._TYPE_NAME: "dialog"},
+])  # fmt: skip
+def test_a_dialog_inside_the_window(make, marks):
     field, ok = Node("edit", "Reason", at=(210, 230, 290, 250)), Node("button", "OK", at=(210, 260, 290, 280))
     ok.props[uia._STATE] = 0x100
     text = Node("text", "Delete the message? " + "x" * 400, at=(210, 205, 290, 225))
     dialog = Node("group", "Sure?", at=(200, 200, 300, 300), children=[text, field, ok])
-    dialog.props[uia._IS_DIALOG] = True
+    dialog.props |= marks
     behind = Node("button", "Behind")
     reader, layers = make(behind, dialog)
     found = {e.name: e for e in reader.elements(WINDOW, layers)}
@@ -324,6 +330,13 @@ def test_a_dialog_inside_the_window(make):
         assert reader.in_dialog(alone, WINDOW, is_dialog=False) == found[name]
     dialog.FindAllBuildCache = lambda *a: (_ for _ in ()).throw(com_error(uia._NOT_AVAILABLE))
     assert reader.in_dialog(found["OK"], WINDOW, is_dialog=False) is None  # it closed
+    assert reader.elements(WINDOW, layers)[0].dialog == ""
+
+
+def test_a_group_of_a_classic_program_is_no_dialog(make):
+    page = Node("pane", "Options", at=(200, 200, 300, 300), children=[Node("button", "OK", at=(210, 260, 290, 280))])
+    page.props[uia._TYPE_NAME] = "dialog"
+    reader, layers = make(page)
     assert reader.elements(WINDOW, layers)[0].dialog == ""
 
 
@@ -391,7 +404,7 @@ def test_refresh(make):
     assert reader.refresh(found) is None
     node.props[uia._OFFSCREEN], node.error = False, com_error(uia._NOT_AVAILABLE)
     assert reader.refresh(found) is None
-    for code in (uia._TIMEOUT, uia._FAIL):
+    for code in (*uia._TIMEOUTS, uia._FAIL):
         node.error = com_error(code)
         with pytest.raises(NotAnswering, match="does not answer"):
             reader.refresh(found)
@@ -403,7 +416,7 @@ def test_a_menu_that_closes_while_it_is_read(make):
 
     def closing(hwnd):
         if hwnd == MENU:
-            raise com_error(uia._TIMEOUT)
+            raise com_error(TIMEOUT)
         return element_of(hwnd)
 
     program.ElementFromHandle = closing
@@ -422,7 +435,6 @@ def test_reading_a_busy_window_is_tried_again(pc, monkeypatch):
         return answer
 
     pc.fake.elements = read
-    monkeypatch.setattr(desktop, "_is_chromium", lambda window: False)
     assert pc.elements() == ["ready"]
     pc.fake.elements = lambda *_: (_ for _ in ()).throw(NotAnswering("busy"))
     monkeypatch.setattr(desktop, "ANSWER_S", 0.05)
@@ -442,7 +454,7 @@ def test_a_busy_program_is_not_the_same_as_no_focus(make):
 
     program.GetFocusedElementBuildCache = fails(uia._FAIL)
     assert reader.focused(WINDOW) is None
-    program.GetFocusedElementBuildCache = fails(uia._TIMEOUT)
+    program.GetFocusedElementBuildCache = fails(TIMEOUT)
     with pytest.raises(NotAnswering):
         reader.focused(WINDOW)
 
@@ -537,7 +549,7 @@ def test_errors_of_a_click(make):
 
         return Node("button", "X", patterns={"Invoke": {"Invoke": action}})
 
-    assert click(make, fail(uia._TIMEOUT)) == "invoke"
+    assert click(make, fail(TIMEOUT)) == "invoke"
     assert click(make, fail(uia._NOT_AVAILABLE)) == "invoke"  # it closed its own window
     assert click(make, fail(0x80040204)) is None  # not supported after all, so a real click has to do it
     with pytest.raises(ActionFailed, match="0x80004005") as error:
@@ -614,11 +626,14 @@ def test_scroll_takes_the_largest_area(make, direction, amounts):
 # Putting it together
 
 
+CHROMIUM = "Chrome_WidgetWin_1"
+
+
 @pytest.fixture
 def pc(monkeypatch):
     """A WindowsDesktop with recorded input, one window in front and no Windows below it."""
     me = object.__new__(desktop.WindowsDesktop)
-    me.calls, me.fresh, me.top, me.chromium, me._no_page = [], None, WINDOW.handle, False, set()
+    me.calls, me.fresh, me.top, me.browser, me._asked, me._no_page = [], None, WINDOW.handle, "", set(), set()
     log = lambda name: lambda *a: me.calls.append((name, *a))  # noqa: E731
     fake = SimpleNamespace(
         refresh=lambda e: me.fresh or e, click=lambda e: "invoke", focus=lambda e: True, focused=lambda w: None,
@@ -632,7 +647,7 @@ def pc(monkeypatch):
     monkeypatch.setattr(desktop, "windows", SimpleNamespace(
         foreground=lambda: WINDOW, on_a_monitor=lambda x, y: x < 5000, popups=lambda h: [MENU],
         root_at=lambda x, y: me.top, title=lambda h: "Cover", rect=lambda h: FRAME, is_ours=lambda h: h == OURS,
-        class_name=lambda h: "Chrome_WidgetWin_1" if me.chromium else "Notepad", is_dialog=lambda h: False,
+        class_name=lambda h: me.browser or "Notepad", is_dialog=lambda h: False,
     ))  # fmt: skip
     me.fake = fake
     return me
@@ -708,7 +723,7 @@ def test_type_text(pc):
     assert [c[1] for c in pc.calls] == ["ctrl+home", "ctrl+shift+end", "delete", ""]
     pc.fake.set_value = lambda *a: True
     assert pc.type_text("new", field, replace=True) == "set_value"
-    pc.chromium = True  # a web page gets no input event from set_value
+    pc.browser = CHROMIUM  # a web page gets no input event from set_value
     assert pc.type_text("new", field, replace=True) == "send_input"
     pc.calls.clear()
     for target in (secret, field, None):  # the field itself, or whatever got the focus instead
@@ -762,14 +777,101 @@ def test_a_chromium_window_without_its_page_is_read_again(pc, monkeypatch):
     pc.fake.elements = lambda *a: reads.append(1) or next(answers)
     answers = iter([[title_bar], full])
     assert pc.elements() == [title_bar] and len(reads) == 1  # another kind of program
-    pc.chromium = True
+    pc.browser = CHROMIUM
     for _ in range(2):  # Chromium can stop describing the page, and then it takes time again
         answers = iter([[title_bar], empty, full])
         assert pc.elements() == full
-    monkeypatch.setattr(desktop, "CHROMIUM_WAIT_S", 0.05)
+    monkeypatch.setitem(desktop.PAGE_WAIT_S, desktop.CHROMIUM_CLASS, 0.05)
     answers = iter([empty] * 1000)
     assert pc.elements() == empty
     reads.clear()
     assert pc.elements() == empty and len(reads) == 1  # waiting did not help, so not again
     answers = iter([full, empty, full])
     assert pc.elements() == full == pc.elements()  # until it has a page again
+
+
+def test_the_first_search_waits_until_firefox_describes_its_page(pc):
+    button = element("button", "Play", (10, 100, 90, 130))
+    page = [element("document", "Site", (0, 30, 800, 600)), button]
+    answers = iter([NotAnswering("starts"), [], page])
+
+    def read(*_):
+        if isinstance(answer := next(answers), Exception):
+            raise answer
+        pc.found = button if answer is page else None
+        return answer
+
+    pc.fake.elements, pc.fake.find = read, lambda *_: pc.found
+    pc.browser = "MozillaWindowClass"
+    assert pc.find(Target("Play")) is button
+    assert pc.find(Target("Play")) is button  # does not read the whole window again
+
+
+# Sliders
+
+
+def test_the_knob_of_a_slider():
+    flat, tall = Rect(100, 10, 316, 30), Rect(10, 100, 30, 316)
+    assert uia.knob_point(flat, 0) == (110, 20) and uia.knob_point(flat, 1) == (306, 20)
+    assert uia.knob_point(flat, 0.5) == (208, 20)
+    assert uia.knob_point(tall, 0) == (20, 306) and uia.knob_point(tall, 1) == (20, 110)  # the bottom is the lowest
+
+    knob = Rect(100, 10, 116, 30)  # at the left end
+    assert uia.knob_point(flat, 0.5, knob, 0) == (208, 20) and uia.knob_point(flat, 1, knob, 0) == (308, 20)
+    assert uia.knob_point(flat, 1, knob, 1) == (108, 20)  # from right to left
+    top = Rect(10, 100, 30, 116)
+    assert uia.knob_point(tall, 1, top, 0) == (20, 308)  # this one begins at the top
+    assert uia.knob_point(tall, 0, Rect(10, 200, 30, 216), 0.5) == (20, 308)  # in the middle nothing tells it
+
+
+def test_the_level_of_a_classic_slider(make):
+    reader, _ = make()
+    reader._api.first = None
+
+    def slider(value, low=0, now=0, high=0):
+        numbers = {uia._LEVEL_MIN: low, uia._LEVEL: now, uia._LEVEL_MAX: high}
+        handle = SimpleNamespace(GetCurrentPropertyValue=numbers.get, FindFirstBuildCache=lambda *a: None)
+        return Element("slider", "Volume", value=value, rect=Rect(0, 0, 120, 20), handle=handle)
+
+    assert reader.knob(slider("5", 0, 5, 10)) == (60, 10)  # it tells its range
+    assert reader.knob(slider("50")) == (60, 10) and reader.knob(slider("50"), 1) == (110, 10)
+    with pytest.raises(ActionFailed, match="level"):
+        reader.knob(slider("loud"))
+
+
+def test_waiting_for_a_slow_program(monkeypatch):
+    asked, answers = [], iter([1, 1, 1, 1, 0])
+    monkeypatch.setattr(windows, "SendMessageTimeoutW", lambda *a: asked.append((a[0], a[1], a[5])) or next(answers))
+    assert windows.catches_up(7) and [a[:2] for a in asked] == [(7, 0)] * 3 and all(0 < a[2] <= 2000 for a in asked)
+    assert not windows.catches_up(7) and len(asked) == 5
+
+
+def test_the_place_for_the_mouse(pc):
+    asked = []
+    pc.fake.knob = lambda e, level: asked.append(level) or (40, 20)
+    slider = element("slider")
+    assert pc.place(slider) == (50, 20) and asked == []
+    assert pc.place(slider, hold=True) == pc.place(slider, level=0.7) == (40, 20) and asked == [None, 0.7]
+    desktop.user_input.drag = lambda start, end, go_on, catch_up: catch_up() or pc.calls.append((start, end)) or True
+    desktop.windows.catches_up, order = lambda h: order.append(h) or len(order) < 2, []
+    assert pc.drag((5, 5), (9, 9), lambda: True, lambda: order.append("page")) and order == [WINDOW.handle, "page"]
+    with pytest.raises(ActionFailed, match="nothing was dropped"):
+        pc.drag((5, 5), (9, 9), lambda: True)
+    assert pc.calls.pop() == ((5, 5), (9, 9))
+    pc.top = 5
+    with pytest.raises(ActionFailed, match="covers"):
+        pc.place(slider, hold=True)
+    with pytest.raises(ActionFailed, match="covers"):
+        pc.drag((5, 5), (9, 9), lambda: True)
+    with pytest.raises(ActionFailed, match="covers"):
+        pc.click_at(5, 5)
+    assert pc.calls == []
+
+
+def test_the_place_of_a_page(pc):
+    tools, page = Rect(0, 100, 900, 200), Rect(-200, 100, 1000, 700)
+    desktop.windows.pages = lambda h: [tools, page]
+    assert pc.page_point(10, 20, 800, 400) == (-185, 130)  # 150 %
+    desktop.windows.pages = lambda h: [tools]
+    with pytest.raises(ActionFailed, match="where the page is"):
+        pc.page_point(10, 20, 800, 400)

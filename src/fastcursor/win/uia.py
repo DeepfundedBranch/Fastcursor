@@ -61,8 +61,10 @@ _RECT, _PID, _TYPE, _NAME, _FOCUSED, _FOCUSABLE, _ENABLED, _ID = 30001, 30002, 3
 _CONTROL, _PASSWORD, _HWND, _OFFSCREEN = 30016, 30019, 30020, 30022
 _CAN_INVOKE, _VALUE, _READ_ONLY, _SCROLLS_X, _SCROLLS_Y, _EXPANDED = 30031, 30045, 30046, 30057, 30058, 30070
 _FRAMEWORK, _STATE, _DEFAULT_ACTION, _IS_DIALOG = 30024, 30096, 30100, 30174
-_READ_FAST = (_RECT, _PID, _TYPE, _NAME, _FOCUSED, _ENABLED, _ID, _PASSWORD, _HWND, _OFFSCREEN, _IS_DIALOG)
-_READ = (*_READ_FAST, _VALUE)  # the value can be a whole document
+_TYPE_NAME, _WEB_ROLE = 30004, 30101
+_LEVEL, _LEVEL_MIN, _LEVEL_MAX = 30047, 30049, 30050
+_READ_FAST = (_RECT, _PID, _TYPE, _NAME, _FOCUSED, _ENABLED, _ID, _PASSWORD, _HWND, _OFFSCREEN)
+_READ = (*_READ_FAST, _VALUE, _IS_DIALOG, _FRAMEWORK, _TYPE_NAME, _WEB_ROLE)  # the value can be a whole document
 
 PATTERNS = {
     "Invoke": 10000, "Value": 10002, "Scroll": 10004, "ExpandCollapse": 10005, "SelectionItem": 10010,
@@ -72,6 +74,10 @@ PATTERNS = {
 # dialog, UI Automation cannot read it until it closes. Classic menus often do not open at all, and the call hangs.
 # So use a real click there. The menus of these frameworks are fine:
 _GOOD_MENUS = ("XAML", "WPF", "Chrome")
+# Firefox 162 does not set the dialog property. Its own boxes have the web role, others only the type name, and that is
+# in the language of Firefox. Not for other programs: classic ones call every group of controls a dialog.
+_FIREFOX = "Gecko"
+_FIREFOX_DIALOG = ((_WEB_ROLE, "dialog"), (_WEB_ROLE, "alertdialog"), (_TYPE_NAME, "dialog"))
 _CLICK_PATTERNS = ("Invoke", "SelectionItem", "Toggle", "ExpandCollapse", "LegacyIAccessible")
 _DESCENDANTS = 4
 _IGNORE_CASE = 1
@@ -80,13 +86,15 @@ _LINES_PER_NOTCH = 3
 _STATE_DEFAULT = 0x100
 
 # Errors
-_FAIL, _NOT_ENABLED, _NOT_AVAILABLE, _TIMEOUT = 0x80004005, 0x80040200, 0x80040201, 0x80131505
+_FAIL, _NOT_ENABLED, _NOT_AVAILABLE = 0x80004005, 0x80040200, 0x80040201
+_TIMEOUTS = {0x80131505, 0x800705B4}  # of UI Automation, and of Windows while a folder window opens
 _GONE = {_NOT_AVAILABLE, 0x800706BA, 0x800706BE, 0x80010007, 0x80010012, 0x80010108}  # or its program ended
 _UNSUPPORTED = {0x80040204, 0x80131509, 0x80004001}  # not supported, invalid operation, not implemented
 
 # The first is the limit for finding a window. One that is busy or just closes gives no answer, so ask it again soon.
 CONNECT_MS, CALL_MS = 500, 2000
 FOCUS_S = 0.3
+KNOB_PX = 20
 MAX_ELEMENTS = 2000  # per window. Nobody can use more, and reading them takes time.
 MAX_TEXT, MAX_VALUE, MAX_DIALOG = 100_000, 4000, 300  # characters
 
@@ -175,6 +183,29 @@ def same_text(a: str, b: str) -> bool:
     return a.replace("\r\n", "\n").replace("\r", "\n") == b.replace("\r\n", "\n").replace("\r", "\n")
 
 
+def knob_point(track: Rect, level: float, knob: Rect | None = None, now: float = 0.0) -> tuple[int, int]:
+    """Where the middle of a slider's knob is at `level` (0 to 1).
+
+    `knob` and `now` are the knob and the level at this moment. They tell which end is the lowest level: some vertical
+    sliders begin at the top. Without a knob, it is as wide as the slider is high.
+    """
+    flat = track.width >= track.height
+    first, length = (track.left, track.width) if flat else (track.top, track.height)
+    size = min((knob.width if flat else knob.height) if knob else min(track.width, track.height, KNOB_PX), length)
+
+    def at(part: float) -> int:
+        return round(first + size / 2 + part * (length - size))
+
+    reverse = not flat
+    if knob:
+        middle = knob.center[0 if flat else 1]
+        there, mirrored = abs(at(now) - middle), abs(at(1 - now) - middle)
+        reverse = mirrored < there if there != mirrored else reverse
+    place = at(1 - level if reverse else level)
+    x, y = track.center
+    return (place, y) if flat else (x, place)
+
+
 def label(element: Element) -> str:
     return f'{element.role} "{element.name or element.automation_id}"'
 
@@ -218,9 +249,17 @@ def _readable(what: str, acts: bool = False) -> Iterator[None]:
             raise TargetNotFound(f"{what} is no longer on the screen.") from e
         if code == _NOT_ENABLED:
             raise ActionFailed(f"{what} is disabled.") from e
-        if code == _TIMEOUT or (code == _FAIL and not acts):
+        if code in _TIMEOUTS or (code == _FAIL and not acts):
             raise (ActionFailed if acts else NotAnswering)(f"{what} does not answer.") from e
         raise ActionFailed(f"{what} does not work: Windows error 0x{code:08X}.") from e
+
+
+def _marks_dialog(pointer: Any) -> bool:
+    """True for a part of a page or a program that looks like a dialog window."""
+    get = pointer.GetCachedPropertyValue
+    return bool(get(_IS_DIALOG)) or (
+        get(_FRAMEWORK) == _FIREFOX and any(get(prop) == value for prop, value in _FIREFOX_DIALOG)
+    )
 
 
 class Uia:
@@ -247,11 +286,15 @@ class Uia:
             self._is(_CAN_INVOKE, True),
         )
         self._actionable = self._all(self._visible, actionable)
-        text, dialog = self._is(_TYPE, CONTROL_TYPES["text"]), self._is(_IS_DIALOG, True)
+        text = self._is(_TYPE, CONTROL_TYPES["text"])
+        in_firefox = self._any(*(self._is(prop, value) for prop, value in _FIREFOX_DIALOG))
+        dialog = self._any(self._is(_IS_DIALOG, True), self._all(self._is(_FRAMEWORK, _FIREFOX), in_firefox))
         self._texts = self._all(self._visible, text)
         self._listed = self._all(self._visible, self._any(actionable, dialog))
         self._listed_or_text = self._all(self._visible, self._any(actionable, dialog, text))
-        self._dialog_parts = self._all(self._visible, self._any(text, self._is(_TYPE, CONTROL_TYPES["button"])))
+        question = self._all(self._is(_FRAMEWORK, _FIREFOX), self._is(_TYPE, CONTROL_TYPES["group"]))
+        button = self._is(_TYPE, CONTROL_TYPES["button"])
+        self._dialog_parts = self._all(self._visible, self._any(text, button, question))
         self._dialogs = self._api.CreateTreeWalker(dialog)
 
     def _cache_request(self, properties: Sequence[int], patterns: Sequence[str] = ()) -> Any:
@@ -298,8 +341,7 @@ class Uia:
         for layer in layers:
             read = []
             for e in self._read(window, layer, condition):
-                inside = e.role not in INTERACTIVE and e.handle.GetCachedPropertyValue(_IS_DIALOG)
-                (dialogs if inside else read).append(e)
+                (dialogs if e.role not in INTERACTIVE and _marks_dialog(e.handle) else read).append(e)
             if any(e.role in ITEMS and not e.name for e in read):
                 name_rows(read, self._read(window, layer, self._texts))
             found += reading_order(useful(read))
@@ -368,14 +410,15 @@ class Uia:
         for e in parts:
             if not default and e.role == "button" and (e.handle.GetCachedPropertyValue(_STATE) or 0) & _STATE_DEFAULT:
                 default = e.name
-        return dialog_text(title, [e for e in parts if e.role == "text"]), default
+        buttons = {e.name for e in parts if e.role == "button"}  # Firefox repeats their names as groups
+        return dialog_text(title, [e for e in parts if e.role != "button" and e.name not in buttons]), default
 
     def focused(self, window: WindowInfo, text: bool = False) -> Element | None:
         """The element with the keyboard focus. Every key press asks for it, so it has long text only with `text`."""
         try:
             pointer = self._api.GetFocusedElementBuildCache(self._focus_cache)
         except COMError as e:
-            if _code(e) == _TIMEOUT:  # not the same as "nothing": the safety rules must know where a key goes
+            if _code(e) in _TIMEOUTS:  # not the same as "nothing": the safety rules must know where a key goes
                 raise NotAnswering(f'The window "{window.title}" does not answer.') from e
             return None  # nothing has the focus, or it is moving right now
         if not pointer or pointer.CachedProcessId == os.getpid():
@@ -530,7 +573,7 @@ class Uia:
             except COMError as e:
                 if _code(e) in _UNSUPPORTED:
                     return False
-                if _code(e) in _GONE or _code(e) == _TIMEOUT:
+                if _code(e) in _GONE or _code(e) in _TIMEOUTS:
                     return True
                 raise
 
@@ -541,8 +584,9 @@ class Uia:
             pattern = self._pattern(pointer.GetCachedPattern, "Value")
             if not pattern or pointer.GetCachedPropertyValue(_READ_ONLY):
                 return False
-            # A web page shows the text but gets no input event, so the editor of Discord would send nothing.
-            if pointer.GetCachedPropertyValue(_FRAMEWORK) == "Chrome":
+            # A web page in Chromium shows the text but gets no input event, so Discord would send nothing.
+            # Firefox changes the text only after the call, so nobody knows whether it took it.
+            if pointer.GetCachedPropertyValue(_FRAMEWORK) in ("Chrome", _FIREFOX):
                 return False
             # It clears the "changed" mark of a classic editor, and Notepad would then close without saving.
             if windows.is_multiline_edit(pointer.CachedNativeWindowHandle or 0):
@@ -598,6 +642,26 @@ class Uia:
         except COMError:  # it has none. The caller checks what is at the middle.
             pass
         return element.rect.center
+
+    def knob(self, slider: Element, level: float | None = None) -> tuple[int, int]:
+        """The middle of the slider's knob, now or at another level (0 to 1)."""
+        with _readable(label(slider)):
+            low, now, high = (slider.handle.GetCurrentPropertyValue(p) for p in (_LEVEL_MIN, _LEVEL, _LEVEL_MAX))
+            found = slider.handle.FindFirstBuildCache(
+                _DESCENDANTS, self._is(_TYPE, CONTROL_TYPES["thumb"]), self._cache
+            )
+        knob = self._element(found, slider.window, slider.app).rect if found else None
+        if knob and (knob.width <= 0 or knob.height <= 0):
+            knob = None
+        if level is None and knob:
+            return knob.center
+        if not all(isinstance(n, (int, float)) for n in (low, now, high)) or high <= low:
+            try:
+                low, now, high = 0, float(slider.value), 100  # the sliders of classic programs give a percentage
+            except ValueError:
+                raise ActionFailed(f"{label(slider)} does not tell its level.") from None
+        now = min(1.0, max(0.0, (now - low) / (high - low)))
+        return knob_point(slider.rect, now if level is None else level, knob, now)
 
     def scroll(self, direction: str, notches: int, element: Element | None, hwnd: int) -> bool:
         """Scroll the element, what it is in, or else the largest area that scrolls. False when nothing can."""

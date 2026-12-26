@@ -4,6 +4,11 @@ from __future__ import annotations
 
 import ctypes
 import math
+import threading
+import time
+from collections import deque
+from collections.abc import Callable
+from concurrent.futures import Future
 
 from .. import keys as key_names
 from ..errors import ActionFailed
@@ -58,9 +63,17 @@ _BUTTONS = {"left": (0x0002, 0x0004), "right": (0x0008, 0x0010), "middle": (0x00
 _WHEELS = {"up": (0x0800, 120), "down": (0x0800, -120), "right": (0x1000, 120), "left": (0x1000, -120)}
 _SM_SWAPBUTTON, _SM_XVIRTUALSCREEN, _SM_YVIRTUALSCREEN, _SM_CXVIRTUALSCREEN, _SM_CYVIRTUALSCREEN = 23, 76, 77, 78, 79
 _CHUNK = 500  # events per SendInput call
+_GLIDE_STEP_S = 0.008  # about 120 pictures per second
+_GLIDE_S = (0.08, 0.2)  # for a short and for a long way
+_LONG_WAY = 1500  # pixels
+# Programs see a drag only when the pointer moves with the button down, and web browsers need some time to start one.
+_DRAG_S, _DRAG_END_S = 0.35, 0.1
 
+# Another thread watches the pointer, so each move and what it means for that thread belong together.
+_pointer = threading.RLock()
 # Where our own input left the pointer: the target, and what Windows reported right after it.
 _left_at: tuple[tuple[int, int], ...] = ()
+_held_from: tuple[int, int] | None = None  # where a drag began, while its button is down
 
 
 def set_dpi_awareness() -> None:
@@ -82,10 +95,107 @@ def normalise(pixel: int, origin: int, size: int) -> int:
 
 
 def click(x: int, y: int, button: str = "left", count: int = 1) -> None:
-    if button != "middle" and GetSystemMetrics(_SM_SWAPBUTTON):  # SendInput means the physical buttons
-        button = "right" if button == "left" else "left"
-    down, up = _BUTTONS[button]
+    down, up = _button(button)
     _point_and_send(x, y, [_mouse(down), _mouse(up)] * count)
+
+
+def _button(name: str) -> tuple[int, int]:
+    if name != "middle" and GetSystemMetrics(_SM_SWAPBUTTON):  # SendInput means the physical buttons
+        name = "right" if name == "left" else "left"
+    return _BUTTONS[name]
+
+
+def glide(x: int, y: int, go_on: Callable[[], bool]) -> bool:
+    """Move the pointer visibly. False when go_on() said no on the way."""
+    if not (way := math.dist(cursor(), (x, y))):
+        return go_on()
+    short, long = _GLIDE_S
+    return _glide(x, y, go_on, short + (long - short) * min(1, way / _LONG_WAY))
+
+
+def drag(start: tuple[int, int], end: tuple[int, int], go_on: Callable[[], bool], catch_up: Callable[[], None]) -> bool:
+    """Hold the left button from one point to the other. When go_on() says no, the pointer goes back first and the
+    button goes up there, so that nothing is dropped on the way. Then the answer is False.
+
+    catch_up() returns when the program has handled the mouse until now. For a slow program, the button could otherwise
+    go up before the drag has begun, or before the target has said that it takes the thing.
+    """
+    global _held_from
+    for point in (start, end):
+        _check_on_screen(*point)
+    if not go_on():
+        return False
+    try:
+        with _pointer:
+            _held_from = start
+            _point_and_send(*start, [_mouse(_button("left")[0])])
+        aside = tuple(e + (s > e) - (s < e) for s, e in zip(start, end, strict=True))  # one pixel back
+        for seconds in (_DRAG_S, _DRAG_END_S):  # the second time, the pointer stays at the end
+            if not _glide(*end, go_on, seconds):
+                return False
+            ready = _in_background(catch_up)
+            while not ready.done():  # like a hand that is never quite still: Windows handles a drag only on movements
+                if not (_glide(*aside, go_on, _GLIDE_STEP_S) and _glide(*end, go_on, _GLIDE_STEP_S)):
+                    return False
+            ready.result()
+        with _pointer:
+            if not _held_from:  # the app closes
+                return False
+            _point_and_send(*end, [_mouse(_button("left")[1])])
+            _held_from = None
+        return True
+    finally:
+        let_go()
+
+
+def _in_background(work: Callable[[], None]) -> Future[None]:
+    answer: Future[None] = Future()
+
+    def run() -> None:
+        try:
+            answer.set_result(work())
+        except Exception as error:
+            answer.set_exception(error)
+
+    threading.Thread(target=run, name="drag", daemon=True).start()
+    return answer
+
+
+def let_go() -> None:
+    """End a drag that is still on its way: back to its start, and the button up."""
+    global _held_from
+    with _pointer:
+        if _held_from:
+            _point_and_send(*_held_from, [_mouse(_button("left")[1])])
+            _held_from = None
+
+
+def _glide(x: int, y: int, go_on: Callable[[], bool], seconds: float) -> bool:
+    """What the user moves in the meantime is added to the way and not to `_left_at`: the pointer guard must see it."""
+    global _left_at
+    _check_on_screen(x, y)
+    begin, came_from = time.perf_counter(), cursor()
+    planned, aside = deque([came_from], 3), (0, 0)  # the last places of the way
+    sent = deque([came_from], 3)  # and where the pointer went, with the movement of the user
+    while True:
+        if not go_on():
+            return False
+        passed = time.perf_counter() - begin
+        part = min(1.0, passed / seconds)
+        part = part * part * (3 - 2 * part)  # slow at both ends
+        with _pointer:
+            now = cursor()
+            if now not in sent:  # an older place means that the last moves have not arrived yet
+                aside = (now[0] - planned[-1][0], now[1] - planned[-1][1])
+            planned.append(
+                (round(came_from[0] + (x - came_from[0]) * part), round(came_from[1] + (y - came_from[1]) * part))
+            )
+            sent.append((planned[-1][0] + aside[0], planned[-1][1] + aside[1]))
+            _left_at = tuple(planned)
+            _send([_move(*sent[-1])])
+        if passed >= seconds:
+            return go_on()
+        time.sleep(_GLIDE_STEP_S)
 
 
 def wheel(direction: str, amount: int, x: int | None = None, y: int | None = None) -> None:
@@ -106,13 +216,15 @@ def cursor() -> tuple[int, int]:
 def reset_pointer() -> None:
     """Take the current pointer position as the baseline."""
     global _left_at
-    place = _position()
-    _left_at = (place,) if place else ()
+    with _pointer:
+        place = _position()
+        _left_at = (place,) if place else ()
 
 
 def user_moved_pointer(threshold: int = 12) -> bool:
-    now = _position()  # None while the secure desktop is in front
-    return bool(now and _left_at) and all(math.dist(now, place) >= threshold for place in _left_at)
+    with _pointer:
+        now = _position()  # None while the secure desktop is in front
+        return bool(now and _left_at) and all(math.dist(now, place) >= threshold for place in _left_at)
 
 
 def _position() -> tuple[int, int] | None:
@@ -122,14 +234,22 @@ def _position() -> tuple[int, int] | None:
 
 def _point_and_send(x: int, y: int, events: list[INPUT]) -> None:
     global _left_at
+    _check_on_screen(x, y)
+    with _pointer:
+        _left_at = (*_left_at, (x, y))
+        _send([_move(x, y), *events])
+        _left_at = ((x, y), _position() or (x, y))
+
+
+def _check_on_screen(x: int, y: int) -> None:
     if not MonitorFromPoint(POINT(x, y), 0):  # MONITOR_DEFAULTTONULL
         raise ActionFailed(f"The point {x}, {y} is not on any screen.")
+
+
+def _move(x: int, y: int) -> INPUT:
     left, top = GetSystemMetrics(_SM_XVIRTUALSCREEN), GetSystemMetrics(_SM_YVIRTUALSCREEN)
     width, height = GetSystemMetrics(_SM_CXVIRTUALSCREEN), GetSystemMetrics(_SM_CYVIRTUALSCREEN)
-    move = _mouse(_MOVE_TO, normalise(x, left, width), normalise(y, top, height))
-    _left_at = (*_left_at, (x, y))  # before the move: another thread may be watching the pointer
-    _send([move, *events])
-    _left_at = ((x, y), _position() or (x, y))
+    return _mouse(_MOVE_TO, normalise(x, left, width), normalise(y, top, height))
 
 
 def _mouse(flags: int, x: int = 0, y: int = 0, data: int = 0) -> INPUT:
@@ -177,6 +297,11 @@ def resolve(keys: str) -> tuple[tuple[str, ...], int]:
         raise ActionFailed(f'This keyboard layout has no key for "{key}".')
     state = code >> 8
     return tuple(m for m in key_names.MODIFIERS if m in mods or state & _LAYOUT_STATE.get(m, 0)), code & 0xFF
+
+
+def is_held(keys: str) -> bool:
+    """True while the last key of the shortcut is physically down."""
+    return bool(GetAsyncKeyState(resolve(keys)[1]) & 0x8000)
 
 
 def _key(vk: int, up: bool = False) -> INPUT:

@@ -3,7 +3,7 @@ from fakes import element
 
 from fastcursor.errors import Blocked
 from fastcursor.model import Step, Target, WindowInfo
-from fastcursor.safety import check, is_global
+from fastcursor.safety import check, check_drag, is_global
 
 NOTEPAD = WindowInfo(1, "Untitled - Notepad", "notepad.exe")
 EXPLORER = WindowInfo(1, "Documents - File Explorer", "explorer.exe")
@@ -435,3 +435,48 @@ def test_steps_without_risk():
         assert ask(action, text, window=SETTINGS) is None
     assert ask("key", "ctrl+c", window=None) is None
     assert ask("click", element=None) is None
+
+
+# Dragging
+
+
+def drag(what, *under, text="", window=EXPLORER, url="", source="route"):
+    onto = None if text else Target("listitem", "x")
+    return check_drag(Step("drag", Target(), text, onto=onto), what, list(under), window, url, source)
+
+
+FILE = element("listitem", "a.txt")
+
+
+def test_a_drag_onto_a_folder_does_not_ask_and_the_bin_does():
+    assert drag(FILE, element("listitem", "Documents")) is None
+    assert drag(FILE, element("listitem", "How to empty the trash and the bin in ten steps")) is None
+    question = drag(FILE, element("listitem", "Recycle Bin"))
+    assert question == 'Delete? Drag listitem "a.txt" onto listitem "Recycle Bin" in File Explorer.'
+    for name in ("Trash", "Deleted Items", "Kosz", "Elementy usunięte", "Papierkorb", "Corbeille", "Papelera"):
+        assert drag(FILE, element("treeitem", name)).startswith("Delete?"), name
+
+
+def test_what_really_lies_under_the_end_counts():
+    assert drag(FILE, element("listitem", "Box"), element("button", "Delete")).startswith("Delete?")
+    question = drag(FILE, element("listitem", "Recycle Bin"), text="left 90")
+    assert question == 'Delete? Drag listitem "a.txt" left 90 pixels in File Explorer.'
+    assert drag(element("button", "Send"), element("button", "Send"), text="right 3").startswith("Send?")
+    assert drag(FILE, text="left 90") is None
+
+
+def test_sliders():
+    volume, pay = element("slider", "Volume"), element("slider", "Slide to pay")
+    assert drag(volume, volume, text="70%") is None
+    assert drag(pay, pay, text="100%").startswith("Buy or subscribe? Drag slider")
+    assert drag(volume, volume, text="70%", window=SETTINGS).startswith("Change system settings?")
+
+
+def test_places_where_nothing_may_be_dropped():
+    with pytest.raises(Blocked, match="password"):
+        drag(FILE, element("edit", "PIN", password=True))
+    with pytest.raises(Blocked, match="command line"):
+        drag(FILE, element("document", "Text"), window=TERMINAL, source="claude")
+    assert drag(FILE, window=TERMINAL, text="left 9").startswith("Use a command line?")
+    unknown = element("listitem", "")
+    assert drag(FILE, unknown, source="claude").startswith("Unknown target?") and drag(FILE, unknown) is None

@@ -1,4 +1,4 @@
-"""The status panel and the recording sign. Neither ever takes the keyboard."""
+"""The status panel and the signs for recording and listening. None of them ever takes the keyboard."""
 
 from __future__ import annotations
 
@@ -209,6 +209,24 @@ class Panel(Window):
     def _clicked(self, event) -> None:
         if not isinstance(event.widget, tk.Button):
             self.dismiss()
+
+
+class ListeningSign(Window):
+    """At the top of the screen for as long as the microphone runs."""
+
+    def __init__(self, root: tk.Tk, fonts: Fonts):
+        super().__init__(root, fonts, takes_focus=False)
+
+    def build(self, body: tk.Frame) -> None:
+        body.configure(bg=ACCENT, padx=self.px(14), pady=self.px(6))
+        self.label(body, "● Listening", bold=True, colour=BLACK).pack()
+
+    def set(self, on: bool) -> None:
+        if not on:
+            self.hide()
+            return
+        area = self.adapt(0, 0)
+        self.show(area.left + (area.width - self.top.winfo_reqwidth()) // 2, area.top)
 
 
 class RecordingSign(Window):

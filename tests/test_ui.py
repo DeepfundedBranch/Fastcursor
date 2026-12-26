@@ -16,15 +16,33 @@ from fastcursor.ui.dialogs import IGNORE_S
 from fastcursor.ui.tk_ui import TkUI
 
 try:
-    tk.Tk().destroy()
-except tk.TclError:
-    pytest.skip("no screen", allow_module_level=True)
+    window.new_root().destroy()
+except tk.TclError as error:
+    if sys.platform == "win32":  # there is always a screen, so this is a real problem
+        raise
+    pytest.skip(f"no screen: {error}", allow_module_level=True)
 
 # The method "thread": a hanging Tk main loop never runs the signal handler of the default method.
 pytestmark = pytest.mark.timeout(30, method="thread")
 
 SUGGESTIONS = ["open notepad", "open notepad and write {text}", "open paint", "never shown"]
 _alive = []  # Tcl aborts the process when another thread frees an interpreter
+
+
+def test_tk_gets_more_than_one_chance(monkeypatch):
+    answers = [tk.TclError("Can't find a usable init.tcl"), tk.TclError("again"), "root"]
+
+    def start():
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(window.tk, "Tk", start)
+    assert window.new_root() == "root"
+    answers[:] = [tk.TclError("no screen")] * 4
+    with pytest.raises(tk.TclError, match="no screen"):
+        window.new_root()
 
 
 def wait_for(condition, seconds=5.0):
@@ -423,6 +441,16 @@ def test_the_recording_sign(run):
         assert stops == [1]
         rig.ui.set_recording(False)
         assert not rig.texts(rig.sign)
+
+    run(body)
+
+
+def test_the_listening_sign(run):
+    def body(rig):
+        rig.ui.set_listening(True)
+        assert rig.texts(rig.ui._listening) == ["● Listening"]
+        rig.ui.set_listening(False)
+        assert not rig.texts(rig.ui._listening)
 
     run(body)
 

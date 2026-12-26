@@ -1,8 +1,8 @@
 # fastcursor
 
-Controls the mouse and keyboard of one Windows 11 PC from typed commands, as fast as possible. For personal use.
+Controls the mouse and keyboard of one Windows 11 PC from spoken or typed commands, as fast as possible. For personal use.
 
-A hotkey opens a command box. For each command, fastcursor tries in this order:
+Hold a key and speak, or type into the command box that a hotkey opens. Speech becomes text on the PC itself. For each command, fastcursor tries in this order:
 
 1. a **built-in command** (open an app, switch window, scroll, shortcuts),
 2. a **saved route**, for example `search {query} on youtube`,
@@ -13,6 +13,9 @@ A hotkey opens a command box. For each command, fastcursor tries in this order:
 - [docs/ROUTES.md](docs/ROUTES.md): the route file format
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how it is built
 - [DECISIONS.md](DECISIONS.md): decisions and assumptions
+
+Voice commands use the model [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA
+(CC BY 4.0), in the [ONNX version](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx) by istupakov.
 
 ## Development
 

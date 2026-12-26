@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -66,6 +67,15 @@ class Windows:
         }.items():
             monkeypatch.setattr(sent, name, fake)
         monkeypatch.setattr(sent, "_left_at", ())
+        monkeypatch.setattr(sent, "_held_from", None)
+        self.trail: list = []  # every place of the pointer
+        self.now = 0.0
+        self.on_sleep = lambda: None
+        monkeypatch.setattr(sent, "time", SimpleNamespace(perf_counter=lambda: self.now, sleep=self.sleep))
+
+    def sleep(self, seconds):
+        self.now += seconds
+        self.on_sleep()
 
     def send(self, count, events, size):
         assert size == 40 and len(events) == count
@@ -79,6 +89,7 @@ class Windows:
                 self.events.append((e.mi.dwFlags, ctypes.c_int32(e.mi.mouseData).value))
                 if e.mi.dwFlags & 0x8000 and self.place:
                     self.place = (e.mi.dx * 4480 // 65536 - 1920, e.mi.dy * 1440 // 65536)
+                    self.trail.append(self.place)
         return count
 
     def cursor(self, pointer):
@@ -120,6 +131,106 @@ def test_wheel(win):
     sent.wheel("down", 2)
     sent.wheel("right", 1, 10, 10)
     assert win.events == [(0x800, -120), (0x800, -120), MOVE, (0x1000, 120)]
+
+
+def yes():
+    return True
+
+
+def test_glide_is_visible_and_ends_on_the_pixel(win):
+    assert sent.glide(1505, 1000, yes)
+    assert win.trail[-1] == (1505, 1000) and win.trail == sorted(win.trail)
+    assert 20 < len(win.trail) < 40 and 0.15 < win.now < 0.25
+    assert not sent.user_moved_pointer(1)
+    before = win.now
+    assert sent.glide(1505, 1000, yes) and win.now == before  # it is there already
+
+
+def test_the_user_who_moves_the_mouse_during_a_glide_is_seen(win):
+    seen = []
+
+    def push():
+        win.place = (win.place[0], win.place[1] + 3)  # a slow hand: 3 pixels per step
+        seen.append(sent.user_moved_pointer(12))
+
+    win.on_sleep = push
+    assert not sent.glide(1505, 5, lambda: not any(seen))
+    assert len(seen) == 4
+    win.on_sleep = lambda: seen.append(sent.user_moved_pointer(1))  # nobody moves it
+    seen.clear()
+    assert sent.glide(5, 5, yes) and not any(seen)
+
+
+def test_a_late_pointer_is_not_the_user(win, monkeypatch):
+    """Windows can report the old place for a moment."""
+    real, seen = [(5, 5), (5, 5)], []
+    monkeypatch.setattr(sent, "_position", lambda: real[-2])
+    monkeypatch.setattr(sent, "_send", lambda events: real.append((events[0].mi.dx * 4480 // 65536 - 1920, 5)))
+    win.on_sleep = lambda: seen.append(sent.user_moved_pointer(12))
+    assert sent.glide(1505, 5, yes) and not any(seen)
+    assert real[-1] == (1505, 5)
+
+
+DOWN, UP = (2, 0), (4, 0)
+
+
+def test_drag(win):
+    waits = []
+    assert sent.drag((100, 100), (900, 300), yes, lambda: waits.append((win.now, win.trail[-1])))
+    (moved, there), (rested, still_there) = waits
+    assert {there, still_there} <= {(900, 300), (899, 299)} and 0.3 < moved < rested - 0.05
+    assert win.events[:2] == [MOVE, DOWN] and win.events[-2:] == [MOVE, UP]
+    assert [e for e in win.events if e != MOVE] == [DOWN, UP]
+    assert win.trail[0] == (100, 100) and win.trail[-1] == (900, 300) and len(win.trail) > 30
+    assert 0.4 < win.now < 0.6
+    sent.let_go()  # nothing is held any more
+    assert win.events[-1] == UP and win.events.count(UP) == 1
+
+
+def test_a_stopped_drag_goes_back_before_it_lets_go(win):
+    assert not sent.drag((100, 100), (900, 300), lambda: win.now < 0.2, yes)
+    assert win.trail[-1] == (100, 100) and max(win.trail) > (300, 0)
+    assert win.events[-2:] == [MOVE, UP]
+    win.events.clear()
+    assert not sent.drag((100, 100), (900, 300), lambda: False, yes)  # stopped before it began
+    assert win.events == []
+    with pytest.raises(ActionFailed, match="not on any screen"):
+        sent.drag((100, 100), (9000, 300), yes, yes)
+    assert win.events == []
+
+
+def test_the_app_that_closes_ends_the_drag(win):
+    win.on_sleep = lambda: win.now > 0.2 and sent.let_go()
+    assert not sent.drag((100, 100), (900, 300), yes, yes)
+    assert [e for e in win.events if e != MOVE] == [DOWN, UP]
+    assert win.trail[-1] != (900, 300) or win.events[-1] == MOVE
+
+
+def test_an_error_during_a_drag_lets_go(win):
+    def broken():
+        if win.now > 0.2:
+            raise RuntimeError("bug")
+        return True
+
+    with pytest.raises(RuntimeError):
+        sent.drag((100, 100), (900, 300), broken, yes)
+    assert win.events[-1] == UP and win.trail[-1] == (100, 100)
+
+
+def test_a_program_that_does_not_answer_gets_nothing(win):
+    def silent():
+        count = win.events.count(MOVE)
+        while win.events.count(MOVE) < count + 10:  # the pointer keeps moving, and the button is still down
+            time.sleep(0.001)
+        assert UP not in win.events
+        raise ActionFailed("The window does not answer.")
+
+    with pytest.raises(ActionFailed, match="answer"):
+        sent.drag((100, 100), (900, 300), yes, silent)
+    assert win.events[-1] == UP and win.trail[-1] == (100, 100)
+    stopped = []
+    assert not sent.drag((100, 100), (900, 300), lambda: not stopped, lambda: stopped.append(1) or time.sleep(0.2))
+    assert win.events[-1] == UP and win.trail[-1] == (100, 100)
 
 
 def test_pointer_guard(win):
@@ -549,7 +660,7 @@ class Page:
 
 @pytest.fixture
 def chrome(screen, monkeypatch):
-    monkeypatch.setattr(recorder, "_page", lambda root: Rect(0, 20, 200, 120))
+    monkeypatch.setattr(recorder.windows, "page", lambda root: Rect(0, 20, 200, 120))
     screen.page_text = ""
     screen.recorder._browser = Page(screen)
     return screen

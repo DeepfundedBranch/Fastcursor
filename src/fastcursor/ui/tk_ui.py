@@ -15,8 +15,8 @@ from ..model import Status
 from . import win_style
 from .box import Box
 from .dialogs import Choose, Confirm, Dialog, EditRoute, Question
-from .panel import UNDER_WAY, Panel, RecordingSign
-from .window import Fonts
+from .panel import UNDER_WAY, ListeningSign, Panel, RecordingSign
+from .window import Fonts, new_root
 
 log = logging.getLogger(__name__)
 
@@ -35,7 +35,7 @@ class TkUI:
         self._questions: set[Question] = set()
         self._closed = False
 
-        self._root = root = tk.Tk()
+        self._root = root = new_root()
         root.withdraw()
         root.report_callback_exception = lambda *error: log.error("Error in the interface", exc_info=error)
         self._run_work_command = root.register(self._run_work)
@@ -43,11 +43,12 @@ class TkUI:
         self._box = Box(root, fonts, on_command, suggest)
         self._panel = Panel(root, fonts, control)
         self._sign = RecordingSign(root, fonts)
+        self._listening = ListeningSign(root, fonts)
         self._dialog = Dialog(root, fonts, control)
         # A window of its own: the next command, its questions and its Stop must not touch an unsaved route.
         self._form = Dialog(root, fonts, None)
         before = win_style.foreground()
-        for window in (self._box, self._panel, self._sign, self._dialog, self._form):
+        for window in (self._box, self._panel, self._sign, self._listening, self._dialog, self._form):
             window.warm()
         win_style.activate(before)
         threading.Thread(target=self._wake_tk, name="tk-wake", daemon=True).start()
@@ -151,3 +152,6 @@ class TkUI:
 
     def set_recording(self, on: bool, on_stop: Callable[[], object] | None = None) -> None:
         self.call(lambda: self._sign.set(on, on_stop))
+
+    def set_listening(self, on: bool) -> None:
+        self.call(lambda: self._listening.set(on))

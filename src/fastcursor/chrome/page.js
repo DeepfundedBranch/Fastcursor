@@ -357,6 +357,34 @@
     return {hidden: true, around: !!hit && inside(hit, el), by: hit ? nameOf(hit) || `<${hit.localName}>` : ''};
   }
 
+  // The middle of a slider's knob, now or at another level (0 to 1).
+  function knob(number, level) {
+    const el = nodeOf(number);
+    if (!el) return {error: 'The element is no longer on the page.'};
+    if (!isEnabled(el)) return {error: `"${nameOf(el)}" is disabled.`};
+    const own = el.localName === 'input', [dx, dy] = offset(el), b = el.getBoundingClientRect();
+    // The element can be the knob itself. Then the track is the first much longer element around it.
+    const long = r => Math.max(r.width, r.height), wide = Math.min(b.width, b.height);
+    let track = el;
+    if (!own && long(b) < 3 * wide) {
+      while (track && long(track.getBoundingClientRect()) < 3 * wide) track = track.parentElement;
+      if (!track) return {error: `"${nameOf(el)}" does not tell its length.`};
+      if (level === null) return {point: [b.left + b.width / 2 + dx, b.top + b.height / 2 + dy]};
+    }
+    const num = (text, other) => text === null || text === '' || isNaN(text) ? other : +text;
+    const aria = name => el.getAttribute('aria-value' + name);
+    const low = num(own ? el.min : aria('min'), 0), high = num(own ? el.max : aria('max'), 100);
+    const now = num(own ? el.value : aria('now'), NaN);
+    const part = level ?? (now - low) / (high - low);
+    if (!isFinite(part)) return {error: `"${nameOf(el)}" does not tell its level.`};
+    const t = track.getBoundingClientRect(), flat = t.width >= t.height;
+    const size = own ? Math.min(16, t.width, t.height) : track === el ? 0 : flat ? b.width : b.height;
+    const from = flat && styleOf(el).direction !== 'rtl' ? part : 1 - part;  // vertical ones begin at the bottom
+    const along = (start, length) => start + size / 2 + from * (length - size);
+    return {point: flat ? [along(t.left, t.width) + dx, t.top + t.height / 2 + dy]
+      : [t.left + t.width / 2 + dx, along(t.top, t.height) + dy]};
+  }
+
   const press = number => nodeOf(number)?.click();
 
   // Make a text field ready for Input.insertText. {done: true} when the value is set here already.
@@ -504,5 +532,5 @@
     for (const {target, oldValue} of records) if (oldValue?.toLowerCase() === 'password') secrets.add(target);
   }).observe(document, {subtree: true, attributes: true, attributeFilter: ['type'], attributeOldValue: true});
 
-  globalThis.fc = {scan, frame, refresh, reveal, reachable, focused, at, target, press, prepare, scroll, mark, quiet, front, nodeOf};
+  globalThis.fc = {scan, frame, refresh, reveal, reachable, focused, at, target, knob, press, prepare, scroll, mark, quiet, front, nodeOf};
 })();

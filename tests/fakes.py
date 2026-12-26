@@ -83,7 +83,9 @@ class FakeDesktop(FakeSurface):
         self.blocked: str | None = None
         self.elevated = False
         self.moved = False
+        self.covered, self.on_move = False, lambda: None
         self.hotkeys: dict[str, object] = {}
+        self.held, self.tray = False, ""
         self.recording = None
         self.closed = False
 
@@ -136,6 +138,36 @@ class FakeDesktop(FakeSurface):
     def reset_pointer(self):
         self.moved = False
 
+    # The real mouse. `on_move` can stop or pause the command while the pointer moves.
+
+    def place(self, element, hold=False, level=None):
+        if self.covered:
+            raise ActionFailed("Another window covers the target.")
+        now = self.refresh(element)
+        if level is None:
+            return now.rect.center
+        return round(now.rect.left + level * now.rect.width), now.rect.center[1]
+
+    def page_point(self, x, y, width, height):
+        return round(x) + 1000, round(y) + 100
+
+    def move_pointer(self, x, y, go_on):
+        self.log.append(("move", x, y))
+        self.on_move()
+        return go_on()
+
+    def click_at(self, x, y, button="left", count=1):
+        return self._do("click_at", x, y, button, count)
+
+    def drag(self, start, end, go_on, catch_up=None):
+        self.on_move()
+        if not go_on():
+            return False
+        if catch_up:
+            catch_up()
+        self._do("drag", start, end)
+        return True
+
     def user_moved_pointer(self, threshold=12):
         return self.moved
 
@@ -145,7 +177,11 @@ class FakeDesktop(FakeSurface):
     def add_hotkey(self, keys, callback):
         self.hotkeys[keys] = callback
 
-    def show_tray(self, tooltip, menu): ...
+    def is_held(self, keys):
+        return self.held
+
+    def show_tray(self, tooltip, menu):
+        self.tray = tooltip
 
     def start_recording(self, on_event, browser):
         self.recording = on_event
@@ -186,7 +222,15 @@ class FakeBrowser(FakeSurface):
     def loading(self):
         return False
 
-    def element_at(self, x, y):
+    def place(self, element, hold=False, level=None):
+        x, y = element.rect.center
+        return (x if level is None else element.rect.left + level * element.rect.width), y, 800, 600
+
+    def catch_up(self, stop=None):
+        self.log.append(("catch_up",))
+
+    def element_at(self, x, y):  # from the screen, see FakeDesktop.page_point()
+        x, y = x - 1000, y - 100
         return next((e for e in self.screen if e.rect and e.rect.contains(x, y)), None)
 
     def close(self):

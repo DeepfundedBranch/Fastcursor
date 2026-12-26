@@ -72,7 +72,8 @@ DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_CLOAKED = 9, 14
 SW_RESTORE = 9
 SWP_NOSIZE, SWP_NOZORDER, SWP_NOACTIVATE, SWP_ASYNCWINDOWPOS = 0x1, 0x4, 0x10, 0x4000
 MARGIN = 12  # pixels between our own window and the edge of the monitor
-WM_CLOSE, WM_SYSCOMMAND, BM_CLICK = 0x0010, 0x0112, 0x00F5
+WM_NULL, WM_CLOSE, WM_SYSCOMMAND, BM_CLICK = 0x0000, 0x0010, 0x0112, 0x00F5
+CATCH_UP_S = 2.0
 DM_GETDEFID, DC_HASDEFID = 0x0400, 0x534B
 SMTO_ABORTIFHUNG = 0x2
 _COMMANDS = {
@@ -130,6 +131,20 @@ def is_button(hwnd: int) -> bool:
 def press_button(hwnd: int) -> bool:
     """Posted, so nothing waits for a dialog that the button opens."""
     return bool(PostMessageW(hwnd, BM_CLICK, 0, 0))
+
+
+def catches_up(hwnd: int) -> bool:
+    """Wait until the program has handled the last mouse events. False when it does not answer within 2 seconds.
+
+    A sent message overtakes the mouse events that wait. But the program handles at least one of them before the next
+    message, and all movements that wait are one event.
+    """
+    end, answer = time.monotonic() + CATCH_UP_S, ULONG_PTR()
+    for _ in range(3):
+        left = max(1, round((end - time.monotonic()) * 1000))
+        if not SendMessageTimeoutW(hwnd, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, left, byref(answer)):
+            return False
+    return True
 
 
 def is_dialog(hwnd: int) -> bool:
@@ -226,6 +241,20 @@ def popups(front: int) -> list[int]:
         bounds = rect(hwnd)
         if related and name not in _TOOLTIPS and bounds and bounds.width > 1 and bounds.height > 1:
             found.append(hwnd)
+    return found
+
+
+def page(root: int) -> Rect | None:
+    """The part of a Chrome window that shows the page."""
+    return next(iter(pages(root)), None)
+
+
+def pages(root: int) -> list[Rect]:
+    """More than one when the developer tools are open in the same window."""
+    child, found = None, []
+    while child := FindWindowExW(root, child, "Chrome_RenderWidgetHostHWND", None):
+        if IsWindowVisible(child) and (area := rect(child)):
+            found.append(area)
     return found
 
 

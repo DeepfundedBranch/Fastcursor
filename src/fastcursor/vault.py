@@ -21,7 +21,19 @@ import yaml
 
 from . import keys
 from .errors import RouteError
-from .model import ACTIONS, CHROME, DIRECTIONS, WINDOWS, Route, Step, Target, fill, params_in
+from .model import (
+    ACTIONS,
+    CHROME,
+    DIRECTIONS,
+    WINDOWS,
+    Route,
+    Step,
+    Target,
+    drag_level,
+    drag_way,
+    fill,
+    params_in,
+)
 
 MAX_STEPS = 200
 MAX_TEXT = 10_000
@@ -34,11 +46,12 @@ _BUTTONS = ("left", "right", "middle")
 _SURFACES = (WINDOWS, CHROME)
 _OPTIONS = {  # keys that an action can have next to its own
     "click": ("button", "amount"),
+    "drag": ("to",),
     "type": ("into", "replace", "in"),
     "key": ("in",),
     "scroll": ("amount", "into", "in"),
 }
-_ON_TARGET = ("click", "wait_for")  # actions with a target instead of a text
+_ON_TARGET = ("click", "drag", "wait_for")  # actions with a target instead of a text
 _TARGET = {"role": "role", "name": "name", "id": "automation_id", "window": "window", "app": "app", "in": "surface"}
 
 _FRONT = re.compile(r"\A---[ \t]*\n(.*?)^---[ \t]*(?:\n|\Z)", re.M | re.S)
@@ -89,6 +102,7 @@ def _step_data(step: Step) -> dict[str, Any]:
         "amount": (step.amount, 1),
         "replace": (step.replace, False),
         "in": (step.surface, ""),
+        "to": (_target_data(step.onto) if step.onto else step.text, None),
     }
     data = {step.action: target if step.action in _ON_TARGET else step.text}
     for key in _OPTIONS.get(step.action, ()):
@@ -172,9 +186,21 @@ def _read_target(data: Any, key: str) -> Target:
     values = {_TARGET[k]: _text(v, k) for k, v in data.items() if k != "point"}
     _one_of(values.get("surface", WINDOWS), "in", _SURFACES)
     target = Target(**values, point=_point(data["point"]) if "point" in data else None)
-    if not (target.role or target.name or target.automation_id or (target.point and key != "wait_for")):
+    if not (target.role or target.name or target.automation_id or (target.point and key in ("click", "into"))):
         raise ValueError(f"{key} needs a role, a name or an id")
     return target
+
+
+def _read_drag(data: dict) -> Step:
+    """`to` is the element to drop on, or a text: "70%" of a slider, or "right 200" in pixels."""
+    end = data.get("to")
+    target = _read_target(data["drag"], "drag")
+    if isinstance(end, dict):
+        return Step("drag", target, onto=_read_target(end, "to"))
+    text = " ".join(_text(end or "", "to").split()).lower()
+    if not (params_in(text) or drag_level(text) is not None or drag_way(text)):
+        raise ValueError('drag needs "to": an element, a level such as 70%, or a way such as right 200')
+    return Step("drag", target, text)
 
 
 def _action_text(action: str, value: Any) -> str:
@@ -207,6 +233,8 @@ def _read_step(data: Any) -> Step:
         known = f"It can have {', '.join(options)}" if options else "It can have no other keys"
         raise ValueError(f"{action} does not know the key {min(unknown)!r}. {known}")
 
+    if action == "drag":
+        return _read_drag(data)
     amount = data.get("amount", "1")
     if not (isinstance(amount, str) and re.fullmatch("[0-9]{1,3}", amount) and 1 <= int(amount) <= MAX_AMOUNT):
         raise ValueError(f"amount must be a whole number from 1 to {MAX_AMOUNT}")

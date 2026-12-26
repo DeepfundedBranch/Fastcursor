@@ -106,6 +106,13 @@ def test_tolerant_forms(reply):
         "click 1 twice",
         "type 2",
         "type hello",
+        "drag 1",
+        "drag 1 to 1",
+        "drag 1 to 9",
+        "drag 1 to 70%",
+        "drag 1 right",
+        "drag 1 right 0",
+        "drag 1 sideways 20",
         "key ctrl+banana",
         "scroll sideways",
         "scroll down 0",
@@ -132,7 +139,7 @@ def test_only_five_actions_and_no_done_after_a_cut():
 
 @pytest.mark.parametrize("move", ["open Discord", "goto youtube.com", "switch Mail"])
 def test_old_numbers_end_the_batch_after_another_screen_came_up(move):
-    for stale in ("click 1", "click 77", "type 2 hi", "replace 2 hi"):
+    for stale in ("click 1", "click 77", "drag 1 to 2", "type 2 hi", "replace 2 hi"):
         decision = parse(f"click 1\n{move}\n{stale}\ndone", SCREEN)
         assert (len(decision.actions), decision.end, decision.cut) == (2, "", True)
     decision = parse(f"{move}\ntype - hi\nkey enter\ndone", SCREEN)  # needs no number
@@ -261,3 +268,12 @@ def test_pick_drops_nameless_decoration_only():
 def test_system_prompt_is_short_and_shows_the_escapes_as_written():
     assert len(prompt.SYSTEM) < 1500
     assert r"write \n for Enter and \\ for a backslash" in prompt.SYSTEM
+
+
+def test_drag_forms():
+    slider = element("slider", "Volume", value="30")
+    decision = parse("drag 1 to 3\ndrag 1 onto 2\ndrag 4 to 70%\ndrag 2 Right 200", [*SCREEN, slider])
+    onto, _, level, way = decision.actions
+    assert (onto.element, onto.onto, onto.step.onto.name) == (SCREEN[0], SCREEN[2], "Home")
+    assert (level.element, level.onto, level.step.text) == (slider, None, "70%")
+    assert (way.element, way.step.text) == (SCREEN[1], "right 200")

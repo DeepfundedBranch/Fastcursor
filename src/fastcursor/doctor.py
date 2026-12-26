@@ -15,6 +15,7 @@ from typing import NamedTuple
 from .config import Settings
 from .errors import FastcursorError
 from .interfaces import Desktop
+from .voice import installed, microphone_name
 
 OK, NOTE, WARN, FAIL = "ok", "note", "warning", "PROBLEM"
 WINDOWS_11 = 22000  # first build number
@@ -102,7 +103,10 @@ def _hotkeys(settings: Settings, desktop: Desktop) -> Iterator[Check]:
         yield Check(OK, "Hotkeys", "in use by fastcursor, which runs now")
         return
     desktop.start()
-    for name in ("hotkey", "stop_hotkey"):
+    names = ["hotkey", "stop_hotkey"]
+    if settings.voice_hotkey and installed(settings.speech_model):
+        names.append("voice_hotkey")
+    for name in names:
         keys = getattr(settings, name)
         try:
             desktop.add_hotkey(keys, lambda: None)
@@ -131,6 +135,18 @@ def _chrome(settings: Settings) -> Iterator[Check]:
         yield Check(OK, "Chrome", path)
     else:
         yield Check(FAIL, "Chrome", "not found. Install Chrome, or correct chrome_path in settings.toml.")
+
+
+def _voice(settings: Settings) -> Iterator[Check]:
+    if not settings.voice_hotkey:
+        yield Check(NOTE, "Voice", "off, because voice_hotkey in settings.toml is empty")
+    elif not installed(settings.speech_model):
+        yield Check(NOTE, "Voice", "off, because the speech model is missing. To get it, run: fastcursor get-voice")
+    else:
+        try:
+            yield Check(OK, "Voice", f"hold {settings.voice_hotkey} and speak. Microphone: {microphone_name()}")
+        except FastcursorError as e:
+            yield Check(WARN, "Voice", f"{e} Voice commands do not work without one.")
 
 
 def _claude(settings: Settings) -> Iterator[Check]:
@@ -193,6 +209,7 @@ def run_doctor(settings: Settings, make_desktop: Callable[[], Desktop] | None = 
         with contextlib.suppress(Exception):  # the process ends soon anyway
             desktop.close()
     show("Chrome", _chrome(settings))
+    show("Voice", _voice(settings))
     show("Claude", _claude(settings))
     print("\nProblems found. Correct the lines with PROBLEM." if failed else "\nReady.")
     return int(failed)

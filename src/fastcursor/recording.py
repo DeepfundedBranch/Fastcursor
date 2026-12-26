@@ -200,6 +200,9 @@ def build_route(form: RouteForm, steps: list[Step]) -> Route:
     plain = [(_word(v), n) for v, n in pairs]
     in_url = [("|".join([*map(_word, _encoded(v)), w]), n) for (v, n), (w, _) in zip(pairs, plain, strict=True)]
 
+    def place(target: Target | None) -> Target | None:
+        return target and replace(target, name=swap(target.name, plain), window=swap(target.window, plain))
+
     def convert(step: Step) -> Step:
         text = step.text
         if step.action == "navigate":
@@ -208,10 +211,7 @@ def build_route(form: RouteForm, steps: list[Step]) -> Route:
             text = literal(text[:split]) + swap(text[split:], in_url)
         else:
             text = swap(text, plain if step.action == "type" else [])
-        target = step.target
-        if target:
-            target = replace(target, name=swap(target.name, plain), window=swap(target.window, plain))
-        return replace(step, text=text, target=target)
+        return replace(step, text=text, target=place(step.target), onto=place(step.onto))
 
     route = Route(name, form.template.strip(), [convert(s) for s in steps])
     used = {p for s in route.steps for p in s.params()}

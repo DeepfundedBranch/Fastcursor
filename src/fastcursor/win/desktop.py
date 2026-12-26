@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -18,7 +19,9 @@ from .settle import SettleWatcher
 from .uia import FIELDS, ITEMS, Layer, Uia, has_page, label
 
 CHROMIUM_CLASS = "Chrome_WidgetWin_"  # Electron programs too: Discord, Slack, VS Code, Spotify
-CHROMIUM_WAIT_S = 1.0
+FIREFOX_CLASS = "MozillaWindowClass"
+# Seconds until a page can be read. The first request makes Firefox load the service: 3 to 4.5 s in the cloud.
+PAGE_WAIT_S = {CHROMIUM_CLASS: 1.0, FIREFOX_CLASS: 8.0}
 ANSWER_S = 2.0
 MOVE_AWAY_S = 0.2
 APPS_WAIT_S = 8
@@ -37,7 +40,8 @@ class WindowsDesktop:
         self._thread = MessageThread()
         self._settle = SettleWatcher(self._thread)
         self._recorder = Recorder(self._element_at, self._focused_text, self.foreground)
-        self._no_page: set[int] = set()  # Chromium windows where waiting for the page did not help
+        self._asked: set[int] = set()  # browser windows that had time to describe their page
+        self._no_page: set[int] = set()  # those where it did not help
         self._closed = False
 
     # Life
@@ -50,14 +54,12 @@ class WindowsDesktop:
         if self._closed:
             return
         self._closed = True
-        try:
-            self._recorder.stop()
-        finally:
-            try:
-                self._settle.end()
-            finally:
-                self._thread.stop()
-                self._pool.shutdown(wait=False, cancel_futures=True)
+        with contextlib.ExitStack() as last_first:  # every part ends, also when another one fails
+            last_first.callback(self._pool.shutdown, wait=False, cancel_futures=True)
+            last_first.callback(self._thread.stop)
+            last_first.callback(self._settle.end)
+            last_first.callback(user_input.let_go)
+            last_first.callback(self._recorder.stop)
 
     def begin_command(self) -> None:
         # The form that saves a route can still be open and in front. Keys and text must not go into it.
@@ -84,28 +86,31 @@ class WindowsDesktop:
         return self._uia.result()
 
     def elements(self) -> list[Element]:
-        """Chromium describes the page only after a program has asked for it, and stops when nobody asks any more.
+        """Browsers describe the page only after a program has asked for it. Chromium stops when nobody asks any more.
 
         The first answer then holds little more than the title bar. So ask again until the page is there.
         """
         window = self.foreground()
         if not window:
             return []
-        found = self._read(window)
-        if _is_chromium(window):
-            end = time.monotonic() + CHROMIUM_WAIT_S
-            while not has_page(found) and window.handle not in self._no_page:
-                if time.monotonic() > end:
-                    self._no_page.add(window.handle)
-                    break
-                time.sleep(0.02)
-                found = self._read(window)
-            if has_page(found):
-                self._no_page.discard(window.handle)
+        wait = _page_wait(window)
+        end = time.monotonic() + wait
+        found = self._read(window, max(wait, ANSWER_S))
+        if not wait:
+            return found
+        self._asked.add(window.handle)
+        while not has_page(found) and window.handle not in self._no_page:
+            if time.monotonic() > end:
+                self._no_page.add(window.handle)
+                break
+            time.sleep(0.02)
+            found = self._read(window)
+        if has_page(found):
+            self._no_page.discard(window.handle)
         return found
 
-    def _read(self, window: WindowInfo) -> list[Element]:
-        end = time.monotonic() + ANSWER_S
+    def _read(self, window: WindowInfo, limit: float = ANSWER_S) -> list[Element]:
+        end = time.monotonic() + limit
         while True:
             try:
                 return self.uia.elements(window, self._layers(window), windows.is_dialog(window.handle))
@@ -118,6 +123,8 @@ class WindowsDesktop:
         window = self.foreground()
         if not window:
             return None
+        if window.handle not in self._asked and _page_wait(window):  # a route can be the first to ask for this page
+            self.elements()
         return self._in_dialog(
             self.uia.find(target, window, self._layers(window), windows.is_dialog(window.handle)), window
         )
@@ -181,20 +188,60 @@ class WindowsDesktop:
 
     def click_point(self, point: tuple[float, float], button: str = "left", count: int = 1) -> str:
         area = self._front().rect
-        x, y = int(area.left + point[0] * area.width), int(area.top + point[1] * area.height)
+        return self.click_at(
+            int(area.left + point[0] * area.width), int(area.top + point[1] * area.height), button, count
+        )
+
+    def click_at(self, x: int, y: int, button: str = "left", count: int = 1) -> str:
         self._check_point(x, y)
         user_input.click(x, y, button, count)
         return "send_input"
 
     def _real_click(self, element: Element, button: str = "left", count: int = 1) -> str:
+        user_input.click(*self.place(element), button, count)
+        return "send_input"
+
+    def place(self, element: Element, hold: bool = False, level: float | None = None) -> tuple[int, int]:
         fresh = self._fresh(element)
+        if fresh.role == "slider" and (hold or level is not None):
+            point = self.uia.knob(fresh, level)
+            self._check_point(*point)
+            return point
         point = fresh.rect.center
         if self._problem(fresh, point):  # only another part of it can be clicked
             point = self.uia.clickable_point(fresh)
             if problem := self._problem(fresh, point):
                 raise ActionFailed(problem)
-        user_input.click(*point, button, count)
-        return "send_input"
+        return point
+
+    def page_point(self, x: float, y: float, width: float, height: float) -> tuple[int, int]:
+        for area in windows.pages(self._front().handle):
+            across, down = area.width / width, area.height / height
+            if abs(across - down) < 0.02 * across:  # else it is the area of the developer tools
+                return round(area.left + x * across), round(area.top + y * down)
+        raise ActionFailed("Windows does not tell where the page is on the screen.")
+
+    def move_pointer(self, x: int, y: int, go_on: Callable[[], bool]) -> bool:
+        return user_input.glide(x, y, go_on)
+
+    def drag(
+        self,
+        start: tuple[int, int],
+        end: tuple[int, int],
+        go_on: Callable[[], bool],
+        catch_up: Callable[[], None] | None = None,
+    ) -> bool:
+        for point in (end, start):
+            self._check_point(*point)
+        window = self._front()
+
+        def program_catches_up() -> None:
+            if not windows.catches_up(window.handle):
+                raise ActionFailed(f'The window "{window.title}" does not answer, so nothing was dropped.')
+            if catch_up:
+                catch_up()
+
+        return user_input.drag(start, end, go_on, program_catches_up)
 
     def _problem(self, element: Element, point: tuple[int, int]) -> str:
         """Why a real click at this point would miss the element, else ""."""
@@ -325,6 +372,9 @@ class WindowsDesktop:
     def add_hotkey(self, keys: str, callback: Callable[[], None]) -> None:
         self._thread.add_hotkey(keys, callback)
 
+    def is_held(self, keys: str) -> bool:
+        return user_input.is_held(keys)
+
     def show_tray(self, tooltip: str, menu: list[tuple[str, Callable[[], None]]]) -> None:
         self._thread.show_tray(tooltip, menu)
 
@@ -337,6 +387,11 @@ class WindowsDesktop:
 
 def _is_chromium(window: WindowInfo) -> bool:
     return windows.class_name(window.handle).startswith(CHROMIUM_CLASS)
+
+
+def _page_wait(window: WindowInfo) -> float:
+    name = windows.class_name(window.handle)
+    return next((seconds for start, seconds in PAGE_WAIT_S.items() if name.startswith(start)), 0)
 
 
 def _refuse_password(element: Element) -> None:

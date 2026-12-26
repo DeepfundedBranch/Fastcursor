@@ -147,5 +147,21 @@ $pad.BorderStyle = 'FixedSingle'
 $pad.Add_MouseClick({ Write-Log "click $($_.Button)" })
 $pad.Add_MouseDoubleClick({ Write-Log "double $($_.Button)" })
 
+$volume = Add-Control TrackBar volume '' 10 354 270 40
+$volume.AccessibleName = 'Volume'
+$volume.Maximum = 200
+$volume.TickStyle = 'None'
+$volume.Add_ValueChanged({ Write-Log "volume $($volume.Value)" })
+
+# Drag and drop between two controls, the way Windows programs do it.
+$parcel = Add-Control Button parcel 'Parcel' 120 320 75 28
+$parcel.Add_MouseMove({
+    if ($_.Button -eq 'Left') { Write-Log "drag ended $($parcel.DoDragDrop('parcel', 'Move'))" }
+})
+$shelf = Add-Control Button shelf 'Shelf' 205 320 75 28
+$shelf.AllowDrop = $true
+$shelf.Add_DragEnter({ $_.Effect = 'Move' })
+$shelf.Add_DragDrop({ Write-Log "dropped $($_.Data.GetData('Text'))" })
+
 $form.Add_Shown({ Write-Log 'ready' })
 [System.Windows.Forms.Application]::Run($form)

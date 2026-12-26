@@ -7,7 +7,8 @@ from ..keys import parse
 # These act on the browser window. DevTools cannot send them there, so the caller must use real input.
 _BROWSER = frozenset(
     "f1 f3 f6 f7 f10 f11 f12 capslock pause "
-    "ctrl+l ctrl+n ctrl+p ctrl+f ctrl+g ctrl+h ctrl+j ctrl+d ctrl+o ctrl+s ctrl+u ctrl+k ctrl+e ctrl++ ctrl+- ctrl+0 "
+    "ctrl+l ctrl+n ctrl+p ctrl+f ctrl+g ctrl+h ctrl+j ctrl+d ctrl+o ctrl+s ctrl+u ctrl+k ctrl+e "
+    "ctrl++ ctrl+= ctrl+- ctrl+0 "
     "ctrl+shift+n ctrl+shift+t ctrl+shift+w ctrl+shift+a ctrl+shift+b ctrl+shift+d ctrl+shift+g ctrl+shift+i "
     "ctrl+shift+j ctrl+shift+c ctrl+shift+o ctrl+shift+m ctrl+shift+delete ctrl+shift+q "
     "alt+f4 alt+d alt+e alt+f alt+home alt+space alt+tab ctrl+esc ctrl+shift+esc shift+esc shift+f6 shift+f3".split()

@@ -1063,3 +1063,154 @@ def test_stop_between_two_steps(make):
     rig.desktop.on_action = lambda entry, e: rig.control.stop()
     run = rig.executor.run([Step("click", OK)] * 3)
     assert (run.outcome, len(run.steps), len(rig.actions)) == ("stopped", 1, 1)
+
+
+# The real mouse
+
+
+FILE, FOLDER, VOLUME = Target("listitem", "a.txt"), Target("listitem", "Box"), Target("slider", "Volume")
+
+
+def files(surface=WINDOWS):
+    rects = Rect(10, 10, 110, 30), Rect(10, 110, 110, 130), Rect(200, 10, 400, 30)
+    kinds = ("listitem", "a.txt"), ("listitem", "Box"), ("slider", "Volume")
+    return [element(*kind, rect=rect, surface=surface) for kind, rect in zip(kinds, rects, strict=True)]
+
+
+def test_drag(make):
+    rig = make(screen=files())
+    assert rig.step("drag", FILE, onto=FOLDER).method == "send_input"
+    rig.step("drag", FILE, "right 200")
+    rig.step("drag", VOLUME, "70%")
+    assert rig.actions == [
+        ("drag", (60, 20), (60, 120)), ("drag", (60, 20), (260, 20)), ("drag", (300, 20), (340, 20)),
+    ]  # fmt: skip
+
+
+def test_drag_on_a_page_uses_the_same_mouse(make):
+    page = files(CHROME)
+    rig = make(page=page, windows=[CHROME_WINDOW])
+    rig.step("drag", replace(FILE, surface=CHROME), onto=replace(FOLDER, surface=CHROME))
+    rig.step("drag", element=page[2], text="70%")
+    assert rig.desktop.log == [("drag", (1060, 120), (1060, 220)), ("drag", (1300, 120), (1340, 120))]
+    assert rig.browser.log.count(("catch_up",)) == 2  # the button waits for the page
+
+
+@pytest.mark.parametrize(
+    "kw, message",
+    [
+        ({"target": FILE, "text": "70%"}, "not a slider"),
+        ({"target": FILE, "text": "away"}, "not a place"),
+        ({"text": "70%"}, "needs a target"),
+        ({"target": Target(point=(0.5, 0.5)), "text": "up 5"}, "Only elements"),
+        ({"target": FILE, "onto": Target(point=(0.5, 0.5))}, "Only elements"),
+    ],
+)
+def test_drags_that_make_no_sense(make, kw, message):
+    rig = make(screen=files())
+    with pytest.raises(ActionFailed, match=message):
+        rig.step("drag", **kw)
+    assert rig.actions == []
+
+
+def test_a_drag_needs_both_elements(make):
+    rig = make(screen=files()[:1], limit=30)
+    with pytest.raises(TargetNotFound, match="Box"):
+        rig.step("drag", FILE, onto=FOLDER)
+    assert rig.actions == []
+
+
+def test_dropping_on_the_bin_asks(make):
+    screen = [*files(), element("listitem", "Recycle Bin", rect=Rect(10, 200, 110, 220))]
+    rig = make(screen=screen, confirm=False)
+    for end in ({"onto": Target("listitem", "Recycle Bin")}, {"text": "down 190"}):
+        with pytest.raises(Declined):
+            rig.step("drag", FILE, **end)
+    assert rig.actions == [] and len(rig.ui.asked) == 2
+    rig.ui.confirm_answer = True
+    rig.step("drag", FILE, text="down 190")
+    assert rig.actions == [("drag", (60, 20), (60, 210))]
+
+
+def test_a_drag_that_the_user_interrupts_starts_again_after_resume(make):
+    rig = make(screen=files())
+
+    def grab():
+        rig.desktop.on_move = lambda: None
+        rig.control.pause()
+        rig.later(0.03, rig.control.resume)
+
+    rig.desktop.on_move = grab
+    rig.step("drag", FILE, onto=FOLDER)
+    assert rig.actions == [("drag", (60, 20), (60, 120))]
+    rig.desktop.on_move = rig.control.stop
+    with pytest.raises(Stopped):
+        rig.step("drag", FILE, onto=FOLDER)
+    assert len(rig.actions) == 1
+
+
+@pytest.fixture
+def visible(make):
+    def _make(**kw):
+        rig = make(**kw)
+        rig.settings.visible_mouse = True
+        return rig
+
+    return _make
+
+
+def test_visible_mouse(visible):
+    rig = visible(screen=[*files(), element("edit", "Name", rect=Rect(0, 300, 100, 320))])
+    rig.step("click", FILE, button="right")
+    rig.step("click", Target(point=(0.5, 0.5)))
+    rig.step("type", Target("edit", "Name"), "hello")
+    rig.step("drag", VOLUME, "70%")
+    rig.step("scroll", text="down")
+    rig.step("key", text="ctrl+c")
+    assert rig.actions == [
+        ("move", 60, 20), ("click_at", 60, 20, "right", 1),
+        ("move", 400, 300), ("click_at", 400, 300, "left", 1),
+        ("move", 50, 310), ("type", "Name", "hello", False),
+        ("move", 300, 20), ("drag", (300, 20), (340, 20)),
+        ("scroll", "down", 1), ("key", "ctrl+c"),
+    ]  # fmt: skip
+
+
+def test_visible_mouse_on_a_page(visible):
+    rig = visible(page=files(CHROME), windows=[CHROME_WINDOW])
+    rig.step("click", replace(FILE, surface=CHROME), amount=2)
+    assert rig.actions == [("move", 1060, 120), ("click_at", 1060, 120, "left", 2)]
+    rig.browser.place = lambda element: None  # a message box of the page
+    rig.step("click", replace(FILE, surface=CHROME))
+    assert rig.actions[2:] == [("click", "a.txt", "left", 1)]
+
+
+def test_the_direct_way_when_the_mouse_cannot_hit_the_element(visible):
+    rig = visible(screen=files())
+    rig.desktop.covered = True
+    rig.step("click", FILE)
+    assert rig.actions == [("click", "a.txt", "left", 1)]
+    rig.desktop.covered = False
+    rig.desktop.on_move = lambda: setattr(rig.desktop.screen[0], "rect", Rect(10, 50, 110, 70))  # it moves away
+    rig.step("click", FILE)
+    assert rig.actions[1:] == [("move", 60, 20), ("click", "a.txt", "left", 1)]
+
+
+def test_no_click_when_the_user_takes_the_mouse(visible):
+    rig = visible(screen=files())
+    rig.desktop.on_move = rig.control.stop
+    with pytest.raises(Stopped):
+        rig.step("click", FILE)
+    assert rig.actions == [("move", 60, 20)]
+    rig = visible(screen=files())
+
+    def grab():
+        rig.desktop.on_move = lambda: None
+        rig.control.pause()
+        rig.desktop.screen.pop(0)  # the file is gone when the user goes on
+        rig.later(0.03, rig.control.resume)
+
+    rig.desktop.on_move = grab
+    with pytest.raises((ActionFailed, TargetNotFound)):
+        rig.step("click", FILE)
+    assert rig.actions == [("move", 60, 20)]

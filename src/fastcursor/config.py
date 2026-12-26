@@ -61,6 +61,9 @@ vault_dir = ""
 hotkey = "ctrl+shift+space"
 stop_hotkey = "ctrl+alt+end"
 
+# Hold this key while you speak a command. Empty means no voice commands.
+voice_hotkey = "f9"
+
 # Full path of claude.exe. Empty means: search PATH, then use the copy inside the Agent SDK.
 claude_path = ""
 
@@ -73,6 +76,9 @@ settle_limit_ms = 2000
 
 # Pause when the mouse moves this many pixels during a command.
 mouse_pause_px = 12
+
+# true: the mouse pointer moves visibly to every target and clicks there. Slower, but you see what happens.
+visible_mouse = false
 """
 
 
@@ -82,11 +88,13 @@ class Settings:
     vault_dir: str = ""
     hotkey: str = "ctrl+shift+space"
     stop_hotkey: str = "ctrl+alt+end"
+    voice_hotkey: str = "f9"
     claude_path: str = ""
     chrome_path: str = ""
     quiet_ms: int = 50
     settle_limit_ms: int = 2000
     mouse_pause_px: int = 12
+    visible_mouse: bool = False
     games: frozenset[str] = field(default_factory=frozenset)
 
     @property
@@ -100,6 +108,10 @@ class Settings:
     @property
     def chrome_profile(self) -> Path:
         return self.data_dir / "chrome-profile"
+
+    @property
+    def speech_model(self) -> Path:
+        return self.data_dir / "speech-model"
 
     @property
     def stats_file(self) -> Path:
@@ -143,9 +155,10 @@ def load(data_dir: Path | None = None) -> Settings:
         if type(value) is not type(getattr(settings, key)):
             raise FastcursorError(f"{path}: {key} must be a {type(getattr(settings, key)).__name__}")
         setattr(settings, key, value)
-    for key in ("hotkey", "stop_hotkey"):
+    for key in ("hotkey", "stop_hotkey", "voice_hotkey"):
         try:
-            keys.parse(getattr(settings, key))
+            if getattr(settings, key) or key != "voice_hotkey":
+                keys.parse(getattr(settings, key))
         except ValueError as e:
             raise FastcursorError(f"{path}: {key}: {e}") from None
     settings.games = parse_games((data_dir / GAMES_FILE).read_text(encoding="utf-8-sig"))

@@ -1,7 +1,7 @@
 """The rules that decide when to ask the user first and what never happens. Pure functions, no I/O.
 
 The rules look at what is on the screen now, never at what a route file or Claude says about it.
-So the same questions come for typed commands, saved routes and Claude.
+So the same questions come for spoken and typed commands, saved routes and Claude.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 from .errors import Blocked
 from .keys import NAMED, normal, parse
 from .locate import norm, stable_id
-from .model import CHROME, Element, Step, WindowInfo
+from .model import CHROME, Element, Step, WindowInfo, drag_end
 
 CLAUDE = "claude"  # the source name of steps that Claude chose
 BUILTIN = "builtin"  # and of steps that the user typed as a command, such as "press enter"
@@ -73,6 +73,11 @@ _FINAL = re.compile(
     r"\b(?:be (?:permanently )?(?:deleted|erased|removed|lost)|(?:cannot|can't) be undone|gelöscht|unwiderruflich"
     r"|zostan\w* usunięt\w*|usunięt\w* trwale|nieodwracaln\w*|nie można cofnąć|supprimée?s?|définitivement"
     r"|irréversible|eliminará\w*|permanentemente)\b"
+)
+# Dropping something here deletes it.
+_BIN = re.compile(
+    r"\b(?:trash|(?:recycle )?bin|deleted(?: items| messages)?|kosz|(?:elementy )?usunięte|papierkorb"
+    r"|gelöschte(?: elemente| objekte)?|corbeille|éléments supprimés|papelera|elementos eliminados)\b"
 )
 # Buttons that mean what the text of their dialog says.
 _CONFIRM = re.compile(
@@ -197,6 +202,37 @@ def check(step: Step, element: Element | None, window: WindowInfo | None, url: s
     else:
         kind = _key_risk(keys, element, window, url, source)
     return f"{kind}? {_describe(step, keys, element)}{_place(window, url)}." if kind else None
+
+
+def check_drag(
+    step: Step, element: Element, under: list[Element], window: WindowInfo | None, url: str, source: str
+) -> str | None:
+    """The same for a drag. `under` is everything that lies where the button goes up."""
+    if any(e.password for e in (element, *under)):
+        raise Blocked("This is a password field.")
+    if window and window.app in _SHELLS:  # dropping a file types its path
+        if source == CLAUDE:
+            raise Blocked("Claude must not use a command line.")
+        kind = "Use a command line"
+    elif _is_settings(window, url):
+        kind = "Change system settings"
+    elif element.role == "slider":
+        kind = _risk(label(element))  # "Slide to pay"
+    else:
+        kind = next(filter(None, (_drop_risk(e, window, source) for e in under)), None)
+    if not kind:
+        return None
+    end = f"onto {_name(under[0])}" if step.onto and under else drag_end(step.text)
+    return f"{kind}? Drag {_name(element)} {end}{_place(window, url)}."
+
+
+def _drop_risk(element: Element, window: WindowInfo | None, source: str) -> str | None:
+    name = label(element)
+    if not name:
+        return "Unknown target" if source == CLAUDE else None
+    if _BIN.search(name) and len(name.split()) <= _MAX_WORDS:
+        return "Delete"
+    return _button_risk(name, element, window, element.role in BUTTONS)
 
 
 def is_global(keys: str) -> bool:
@@ -397,14 +433,18 @@ def _is_chat(window: WindowInfo | None, url: str) -> bool:
 
 def _describe(step: Step, keys: str, element: Element | None) -> str:
     """The action in plain words. Never the typed text: the caller shows that separately."""
-    name = _short(element.name or element.automation_id) if element else ""
-    what = (f'{element.role} "{name}"' if name else f"a {element.role} without a name") if element else ""
+    what = _name(element) if element else ""
     if step.action == "click":
         verb = {"right": "Right-click", "middle": "Middle-click"}.get(step.button, "Click")
         return f"{verb} {what or 'a point'}"
     if step.action == "type":
         return f"Type {len(step.text)} characters" + (f" into {what}" if what else "")
     return f"Press {keys}" + (f" on {what}" if what else "")
+
+
+def _name(element: Element) -> str:
+    name = _short(element.name or element.automation_id)
+    return f'{element.role} "{name}"' if name else f"a {element.role} without a name"
 
 
 def _place(window: WindowInfo | None, url: str) -> str:

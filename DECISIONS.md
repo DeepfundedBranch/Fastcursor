@@ -51,6 +51,10 @@ Written while building, without asking. Each one can be changed.
   game may be starting.
 - **After "open app"** the next step waits up to 10 s for its target, because programs such as Discord show a small window
   first. A program that has a window already gets 0.5 s to open a new one.
+- **Firefox** describes a page only after the first question, which took 3 to 6.5 s in the cloud, once per Firefox
+  window. fastcursor waits up to 8 s for it. Text is typed there, because Firefox changes a text that is set only later.
+  It does not mark message boxes as dialogs, so they are recognised by their web role or type name. The type name depends
+  on the language of Firefox: boxes that a website draws itself are only recognised where it is "dialog".
 - **Text fields of Chromium programs** (Discord, Slack, Spotify) get real key input. They ignore a text that is set
   through UI Automation, and would send nothing.
 - **Menus of classic, Windows Forms and Qt programs** get a real click. There, a click through UI Automation did not
@@ -78,6 +82,41 @@ Written while building, without asking. Each one can be changed.
 - Typed characters are never recorded. The recorder reads the text of the field before and after typing instead, and
   skips password fields completely.
 - A saved route gets the same safety questions as Claude. A route file cannot turn them off.
+
+## Voice
+
+- **Speech recognition runs on the PC**, with NVIDIA Parakeet v3 on the processor. It is free, no sound leaves the PC, and
+  it needs no key. A command of 2 seconds took about 0.15 s on a cloud computer with 4 processors. An online
+  service would get the sound and usually needs a paid key.
+- **Hold a key to speak** (F9). The microphone runs only while the key is down, and a sign shows it. fastcursor never
+  listens in the background, so a video or another person cannot give a command. No hook is needed: the hotkey tells when
+  the key goes down, and then its state is read every 10 ms.
+- Recording goes on until the sound from the moment of the release has arrived, at most 0.5 s. Otherwise the last word
+  would be cut.
+- **While a command runs**, only "stop", "pause" and "continue" work by voice. Safety questions cannot be answered by
+  voice, because a word that is not understood correctly could confirm a deletion.
+- The words are not written to the log.
+- The model files have a fixed revision, and no Hugging Face login is read.
+- "open youtube" and a few other names open the website, unless an app has this name.
+
+## The real mouse
+
+- **Direct first.** Pressing a button through UI Automation or DevTools is faster than the mouse and does not depend on
+  what covers the button. So `visible_mouse` is off by default. When it is on, the pointer glides to the target in 80 to
+  200 ms and clicks there. When something covers the target, the direct way is still used.
+- **Dragging always uses the real mouse**, also on pages in Chrome. One way for all programs is easier to trust, and
+  Chrome handles it like a drag by hand. It takes about 0.45 s: programs and browsers need to see the pointer move
+  before they start a drag. The button goes up only after the program, and for Chrome also the page, has handled the
+  movement. When it does not answer within 2 s, nothing is dropped and the step fails.
+- **Stop, pause, a moved mouse or closing the app during a drag:** the pointer returns to the start, and only then the
+  button goes up. After Resume the drag starts again.
+- **Only within one window.** For a drag between two programs both must be visible, and the check of what lies under the
+  pointer would have to trust a window that is not in front.
+- **Safety:** what lies under the end of the drag decides about a question. The bin and a "Delete" or "Send" button ask.
+- **Sliders:** the place for a level such as 70 % is calculated from the size of the slider, so it can be off by a few
+  percent.
+- **Recording does not learn a drag.** It keeps only the click at its start. A drag that was typed or spoken can be part
+  of a route.
 
 ## Matching and safety
 

@@ -37,7 +37,6 @@ from .winapi import (
     WINEVENTPROC,
     CallNextHookEx,
     DispatchMessageW,
-    FindWindowExW,
     GetCurrentThreadId,
     GetDoubleClickTime,
     GetForegroundWindow,
@@ -46,7 +45,6 @@ from .winapi import (
     GetModuleHandleW,
     GetSystemMetrics,
     GetWindowThreadProcessId,
-    IsWindowVisible,
     MapVirtualKeyExW,
     PostThreadMessageW,
     SetWindowsHookExW,
@@ -328,7 +326,7 @@ class Recorder:
         if not window:  # one of our own
             return
         element = self._element_under(window, x, y)
-        area = _page(window.handle) if element and element.surface == CHROME else window.rect
+        area = windows.page(window.handle) if element and element.surface == CHROME else window.rect
         self._hold(RecordedEvent("click", element, window, button=button, point=fraction(area, x, y)))
 
     def _scroll(self, direction: str, notches: float, x: int, y: int) -> None:
@@ -473,16 +471,7 @@ def _attempt[T](read: Callable[..., T], *args) -> T | None:
         return None
 
 
-def _page(root: int) -> Rect | None:
-    """The part of a Chrome window that shows the page."""
-    child = None
-    while child := FindWindowExW(root, child, "Chrome_RenderWidgetHostHWND", None):
-        if IsWindowVisible(child):
-            return windows.rect(child)
-    return None
-
-
 def _above_page(root: int, element: Element | None) -> bool:
     """True for the address bar. "Find in page" lies on top of the page."""
-    page = _page(root)
+    page = windows.page(root)
     return bool(page and element and element.surface != CHROME and element.rect and element.rect.bottom <= page.top)

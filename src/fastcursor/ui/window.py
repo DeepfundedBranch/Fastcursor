@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import bisect
+import logging
+import time
 import tkinter as tk
 from collections.abc import Callable
 from tkinter import font as tkfont
@@ -17,6 +19,20 @@ ACCENT, GOOD, WARNING, BAD = "#4cc2ff", "#6ccb5f", "#fce100", "#ff99a4"  # reada
 BLACK, RED = "#000000", "#c42b1c"
 
 FAMILIES = ("Segoe UI Variable Text", "Segoe UI", "DejaVu Sans")
+
+
+log = logging.getLogger(__name__)
+
+
+def new_root() -> tk.Tk:
+    """The first window. On a test computer, Tcl sometimes could not read one of its own files, and then it could."""
+    for _ in range(3):
+        try:
+            return tk.Tk()
+        except tk.TclError as error:
+            log.warning("Tk did not start, trying again: %s", error)
+            time.sleep(0.05)
+    return tk.Tk()
 
 
 def fit(font: tkfont.Font, text: str, width: int, lines: int = 1) -> str:

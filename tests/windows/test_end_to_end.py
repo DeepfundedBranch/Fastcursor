@@ -26,6 +26,7 @@ import pytest
 if __name__ == "__main__":  # started by AppProcess, without pytest and its paths
     sys.path[:0] = [str(Path(__file__).parents[1])]
 
+from conftest import until
 from fakes import FakeUI
 from test_chrome_end_to_end import ScriptedClaude, Site
 
@@ -36,6 +37,7 @@ from fastcursor.chrome import Chrome, find_chrome
 from fastcursor.claude.usage import Usage
 from fastcursor.errors import FastcursorError
 from fastcursor.model import Element, Route, RunResult, Step, StepResult
+from fastcursor.voice import Recognizer, Voice, installed
 from fastcursor.win import create_desktop, processes, winapi
 from fastcursor.win import input as sent
 
@@ -104,14 +106,14 @@ def same_lines(text: str) -> str:
 # The app
 
 
-def make_app(folder: Path, replies=(), browser: Chrome | None = None, make_ui=None) -> App:
+def make_app(folder: Path, replies=(), browser: Chrome | None = None, make_ui=None, voice: Voice | None = None) -> App:
     """The same parts in the same order as app.build(), with a scripted Claude."""
     settings = config.load(folder / "data")
     desktop = create_desktop()
     if make_ui is None:
         from fastcursor.ui.tk_ui import TkUI as make_ui
     browser = browser or Chrome(settings.chrome_profile)
-    app = App(settings, desktop, browser, ScriptedClaude(*replies), Usage(settings.usage_file), make_ui)
+    app = App(settings, desktop, browser, ScriptedClaude(*replies), Usage(settings.usage_file), make_ui, voice)
     used.append(app)
     return app
 
@@ -210,7 +212,8 @@ class Player:
 
     def text(self) -> str:
         """What the editor in front holds."""
-        focused = self.desktop._focused_text()  # focused() leaves out long texts, because every key press asks it
+        # focused() leaves out long texts, because every key press asks it. A slow Notepad is asked again.
+        [focused] = until(lambda: (self.desktop._focused_text(),))
         return same_lines(focused.value) if focused else ""
 
     def wait_for_text(self, text: str) -> None:
@@ -372,6 +375,44 @@ def test_hotkey_opens_the_box_and_a_typed_command_opens_notepad(tmp_path, play):
         p.wait_for_text("Grüße, 123")
 
     play(make_app(tmp_path), story)
+
+
+SPEECH_MODEL = Path(os.environ.get("FASTCURSOR_TEST_SPEECH_MODEL", "no model"))
+
+
+@pytest.mark.skipif(not installed(SPEECH_MODEL), reason="needs the speech model")
+def test_a_spoken_command_opens_notepad(tmp_path, play):
+    """The real key, the real model and the voice of Windows. Only the microphone is replaced."""
+    from fastcursor.win.speech import speak
+
+    class Speaker:
+        def record(self, held, on_open):
+            on_open()
+            while held():
+                time.sleep(0.01)
+            return sound
+
+    def story(p: Player) -> None:
+        known = pids("notepad.exe")
+        p.app.voice.recognizer.text(sound)  # the model is loaded
+        f9 = sent.VK["f9"]
+        sent._send([sent._key(f9)])
+        try:
+            wait_until(lambda: p.ui._listening.visible, "the sign for the microphone")
+            time.sleep(0.2)
+            assert p.ui._listening.visible and not p.app._busy.is_set()
+        finally:
+            sent._send([sent._key(f9, up=True)])
+        start = time.perf_counter()
+        wait_until(p.app._busy.is_set, "the start of the spoken command")
+        facts.append(("Voice key up until the command starts", (time.perf_counter() - start) * 1000))
+        result = p.end()
+        assert (result.outcome, result.error) == ("done", "")
+        assert not p.ui._listening.visible and pids("notepad.exe") - known
+        assert p.statuses[-1].goal.casefold() == "open notepad"
+
+    sound = speak("open notepad")
+    play(make_app(tmp_path, voice=Voice(Recognizer(SPEECH_MODEL), Speaker())), story)
 
 
 def test_claude_types_unicode_and_the_saved_route_replays_it(tmp_path, play):

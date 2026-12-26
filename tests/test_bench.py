@@ -1,4 +1,5 @@
 import os
+import sys
 import time
 import tkinter
 from pathlib import Path
@@ -13,6 +14,7 @@ from fastcursor import bench, config
 from fastcursor.claude import sdk_backend
 from fastcursor.errors import ActionFailed, ClaudeUnavailable
 from fastcursor.model import AppEntry, WindowInfo
+from fastcursor.ui.window import new_root
 
 TERMINAL = WindowInfo(1, "PowerShell", "windowsterminal.exe", 100)
 
@@ -96,9 +98,11 @@ def run(settings, monkeypatch, capsys):
 @pytest.fixture
 def screen():
     try:
-        tkinter.Tk().destroy()
-    except tkinter.TclError:
-        pytest.skip("no screen")
+        new_root().destroy()
+    except tkinter.TclError as error:
+        if sys.platform == "win32":  # there is always a screen, so this is a real problem
+            raise
+        pytest.skip(f"no screen: {error}")
 
 
 def test_everything_is_measured_and_closed(run, screen):
@@ -109,7 +113,7 @@ def test_everything_is_measured_and_closed(run, screen):
                  "Chrome: read a page", "Chrome: settle", "Claude: start", "Claude: one call"):  # fmt: skip
         assert line in out
     assert "The numbers are only true for this computer." in out and "1 elements in notepad.exe" in out
-    assert "fake-haiku, 1 calls today" in out
+    assert "fake-haiku, 1 calls today" in out and "Voice: not measured" in out
     assert desktop.windows() == [TERMINAL]
     assert Chrome.last.ended == "quit"
     assert desktop.log.count(("key", bench.KEY)) == bench.ROUNDS

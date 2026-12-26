@@ -28,9 +28,23 @@ def test_user_settings_and_byte_order_mark(tmp_path):
         ("nope = 1", "nope"),
         ("a = ", "not valid"),
         ("hotkey = 'ctrl+foo'", "hotkey"),
+        ("hotkey = ''", "hotkey"),
+        ("voice_hotkey = 'f99'", "voice_hotkey"),
     ],
 )
 def test_mistakes_are_explained(tmp_path, text, message):
     (tmp_path / config.SETTINGS_FILE).write_text(text, "utf-8")
     with pytest.raises(FastcursorError, match=message):
         config.load(tmp_path)
+
+
+def test_visible_mouse(tmp_path):
+    assert config.load(tmp_path).visible_mouse is False
+    (tmp_path / config.SETTINGS_FILE).write_text("visible_mouse = true", "utf-8")
+    assert config.load(tmp_path).visible_mouse is True
+
+
+def test_voice_can_be_turned_off(tmp_path):
+    assert config.load(tmp_path).voice_hotkey == "f9"
+    (tmp_path / config.SETTINGS_FILE).write_text("voice_hotkey = ''", "utf-8")
+    assert config.load(tmp_path).voice_hotkey == ""

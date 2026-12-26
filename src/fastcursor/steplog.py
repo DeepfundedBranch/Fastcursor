@@ -16,7 +16,7 @@ from .model import StepResult
 KEEP_DAYS = 30
 CLOSE_LIMIT_S = 2.0
 # The text of these actions is one of our own words. A single character key is not: it can be part of a password.
-_OPEN_TEXT = {"key", "scroll", "window"}
+_OPEN_TEXT = {"key", "scroll", "window", "drag"}
 _CHARACTER = re.compile(r"(?:shift\+)?.", re.IGNORECASE | re.DOTALL)
 
 
@@ -44,6 +44,8 @@ class StepLog:
         entry = {"source": source, "action": step.action, "ok": result.ok, "method": result.method, "ms": result.ms}
         if target:
             entry |= {"role": target.role, "name": target.name, "app": target.app}
+        if step.onto:
+            entry["onto"] = step.onto.name
         shown = step.action in _OPEN_TEXT and not _CHARACTER.fullmatch(step.text)
         if shown:
             entry["text"] = step.text

@@ -3,6 +3,7 @@ import os
 import random
 import shutil
 import threading
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -112,6 +113,11 @@ def test_every_field_survives_in_many_combinations():
                 return Step(action, target(), amount=rnd.randint(1, 100), button=rnd.choice(["left", "right"]))
             case "wait_for":
                 return Step(action, target())
+            case "drag":
+                what, onto = replace(target(), point=None), replace(target(), point=None)
+                if rnd.random() < 0.5:
+                    return Step(action, what, onto=onto)
+                return Step(action, what, rnd.choice(["0%", "70%", "100%", "right 200", "up 1", "{query}"]))
             case "type":
                 return Step(action, maybe, rnd.choice(NASTY), replace=rnd.random() < 0.5, surface=surface)
             case "key":
@@ -190,6 +196,13 @@ def test_obsidian_layout_is_accepted():
         (body("- click: {name: a, point: [0.5, 2]}"), "two numbers"),
         (body("- click: {name: a, point: [0.5, nan]}"), "two numbers"),
         (body("- click: {name: a, point: '01'}"), "two numbers"),
+        (body("- drag: {name: a}"), 'drag needs "to"'),
+        (body("- drag: {name: a}\n  to: 101%"), "a level such as 70%"),
+        (body("- drag: {name: a}\n  to: right 0"), "a way such as right 200"),
+        (body("- drag: {name: a}\n  to: [b]"), "plain text"),
+        (body("- drag: {name: a}\n  to: {point: [0.5, 0.5]}"), "to needs a role"),
+        (body("- drag: {point: [0.5, 0.5]}\n  to: 70%"), "drag needs a role"),
+        (body("- drag: {name: a}\n  to: '{far}'"), "the steps use {far}"),
         (body("- click: {name: a}\n  button: any"), "left, right or middle"),
         (body("- type: a\n  replace: maybe"), "true or false"),
         (body("- type: a\n  in: [windows]"), "windows or chrome"),

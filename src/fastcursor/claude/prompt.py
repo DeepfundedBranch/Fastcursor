@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from .. import keys
 from ..locate import target_for
-from ..model import DIRECTIONS, WINDOWS, Element, Rect, Step, Target
+from ..model import DIRECTIONS, WINDOWS, Element, Rect, Step, Target, drag_level, drag_way
 
 MAX_ACTIONS = 5
 MAX_ELEMENTS = 60
@@ -22,6 +22,7 @@ click N          also: click N double, click N right
 type N text      type into element N. Use - instead of N for the focused element
 replace N text   like type, but replaces what the field holds
 key ctrl+t       press a key or a shortcut
+drag N to M      drag element N onto element M. A slider: drag N to 70%. Pixels: drag N right 200
 scroll down 3    up, down, left or right, and how far
 open APP         start an app or bring it up
 goto https://... open an address in the browser
@@ -57,6 +58,7 @@ _DOMAIN = re.compile(r"^[\w-]+(\.[\w-]+)+(:\d+)?(/\S*)?$")
 _ESCAPE = re.compile(r"\\([n\\])")
 _WORD = re.compile(r"\w{3,}")
 _POINT = re.compile(r"at\s+(\d+(?:\.\d+)?)%?[\s,]+(\d+(?:\.\d+)?)%?(?:\s+(left|double|right|middle))?", re.IGNORECASE)
+_DRAG = re.compile(r"(\S+)\s+(?:(?:on)?to\s+(\S+)|((?:up|down|left|right)\s+\d+))", re.IGNORECASE)
 _COMMON = frozenset("the and for with from into this that then click type open press button".split())
 _PASSIVE = frozenset(
     "text statictext label image graphic heading group pane window titlebar toolbar statusbar separator "
@@ -86,6 +88,7 @@ class Picture:
 class Action:
     step: Step
     element: Element | None = None
+    onto: Element | None = None  # for a drag
 
 
 @dataclass(slots=True)
@@ -176,7 +179,7 @@ def parse(reply: str, elements: Sequence[Element], picture: Picture | None = Non
         if verb in ("done", "look", "fail"):
             decision.end, decision.message = verb, _unquote(rest)
             break
-        stale = moved and verb in ("click", "type", "replace") and not rest.startswith("- ")
+        stale = moved and verb in ("click", "drag", "type", "replace") and not rest.startswith("- ")
         if stale or len(decision.actions) == MAX_ACTIONS:
             decision.cut = True
             break
@@ -201,6 +204,8 @@ def _action(verb: str, rest: str, elements: Sequence[Element]) -> Action:
             button = how if how in ("right", "middle") else "left"
             step = Step("click", target_for(element), amount=2 if how == "double" else 1, button=button)
             return Action(step, element)
+        case "drag":
+            return _drag(rest, elements)
         case "type" | "replace":
             element = None if first == "-" else _element(first, elements)
             text = _ESCAPE.sub(lambda m: "\n" if m[1] == "n" else "\\", _unquote(more.strip()))
@@ -227,6 +232,21 @@ def _action(verb: str, rest: str, elements: Sequence[Element]) -> Action:
                 raise ValueError("the name is missing")
             return Action(Step("open_app" if verb == "open" else "switch_window", text=name))
     raise ValueError("it does not start with a known word")
+
+
+def _drag(rest: str, elements: Sequence[Element]) -> Action:
+    match = _DRAG.fullmatch(rest)
+    if not match:
+        raise ValueError("write drag N to M, drag N to 70% or drag N right 200")
+    element, end = _element(match[1], elements), " ".join((match[2] or match[3]).lower().split())
+    if drag_way(end) or (drag_level(end) is not None and element.role == "slider"):
+        return Action(Step("drag", target_for(element), end), element)
+    if "%" in end or match[3]:
+        raise ValueError("a percentage from 0% to 100% needs a slider, and a way 1 to 9999 pixels")
+    onto = _element(match[2], elements)
+    if onto is element:
+        raise ValueError("an element cannot be dragged onto itself")
+    return Action(Step("drag", target_for(element), onto=target_for(onto)), element, onto)
 
 
 def _click_at(rest: str, elements: Sequence[Element], picture: Picture | None) -> Action:

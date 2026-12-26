@@ -117,6 +117,19 @@ def test_without_a_desktop_the_rest_is_still_checked(run):
     assert code == 1 and "Windows: OSError: no COM" in out and "Chrome:" in out and "Claude login" in out
 
 
+def test_voice(run, settings, monkeypatch):
+    assert "Voice: off, because the speech model is missing. To get it, run: fastcursor get-voice" in run()[1]
+    monkeypatch.setattr(doctor, "installed", lambda folder: folder == settings.speech_model)
+    monkeypatch.setattr(doctor, "microphone_name", lambda: "Headset")
+    code, out = run()
+    assert code == 0 and "Voice: hold f9 and speak. Microphone: Headset" in out and "Hotkeys: f9 is free" in out
+    monkeypatch.setattr(doctor, "microphone_name", fail(FastcursorError("Windows has no microphone.")))
+    code, out = run()
+    assert code == 0 and "[warning] Voice: Windows has no microphone." in out
+    settings.voice_hotkey = ""
+    assert "Voice: off, because voice_hotkey" in run()[1]
+
+
 def test_missing_chrome(run, monkeypatch):
     monkeypatch.setattr(fastcursor.chrome, "find_chrome", lambda path: None)
     code, out = run()

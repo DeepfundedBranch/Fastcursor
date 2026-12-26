@@ -48,6 +48,7 @@ The heading `## Steps` and one `yaml` block below it. Each step has one action.
 | `switch_window` | `switch_window: Notepad` | |
 | `navigate` | `navigate: https://example.com/?q={query}` | |
 | `click` | `click: {role: button, name: Save}` | `button: right` or `middle`, `amount: 2` for a double click |
+| `drag` | `drag: {role: listitem, name: a.txt}` | `to`: another element, a level of a slider such as `70%`, or a way in pixels such as `right 200` |
 | `type` | `type: "{query}"` | `into: {...}` the field, `replace: true` clears the field first, `in` |
 | `key` | `key: ctrl+shift+t` | `in` |
 | `scroll` | `scroll: down` (`up`, `left`, `right`) | `amount: 5`, `into: {...}` the list or area to scroll, `in` |
@@ -58,7 +59,7 @@ The heading `## Steps` and one `yaml` block below it. Each step has one action.
 and `scroll` go to whatever is active. So start with `switch_window` or `open_app` when a route begins with one of them.
 `key` has no `into`: put a `click` on the field before it.
 
-`click`, `wait_for` and `into` describe an element with one or more of these keys:
+`click`, `drag`, `to`, `wait_for` and `into` describe an element with one or more of these keys:
 
 | Key | Meaning |
 |---|---|

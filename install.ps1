@@ -8,6 +8,7 @@ param(
     [string]$Dir = "D:\fastcursor",
     [string]$Vault = "",          # folder inside the Obsidian vault for the route files
     [switch]$Autostart,           # start with Windows, in the tray
+    [switch]$NoVoice,             # without the speech model for voice commands (660 MB)
     [switch]$NoDoctor,
     [switch]$AllowElevated        # only for the automatic tests
 )
@@ -47,7 +48,7 @@ function New-Shortcut([string]$Folder) {
     $link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $Folder "fastcursor.lnk"))
     $link.TargetPath = "$venv\Scripts\fastcursorw.exe"
     $link.WorkingDirectory = $data
-    $link.Description = "Control Windows from typed commands"
+    $link.Description = "Control Windows from spoken or typed commands"
     $link.Save()
 }
 
@@ -104,6 +105,11 @@ if ($Vault) {
     $text = [IO.File]::ReadAllText($file)
     if ($text -match $old) { $text = $text -replace $old, $line.Replace('$', '$$') } else { $text = "$line`r`n$text" }
     [IO.File]::WriteAllText($file, $text)  # UTF-8 without a byte order mark in every PowerShell version
+}
+
+if (-not $NoVoice) {
+    try { Invoke-Checked "Getting the speech model" { & "$venv\Scripts\fastcursor.exe" get-voice } }
+    catch { Write-Warning "$_ Everything except voice commands works. Start this script again to get them." }
 }
 
 New-Shortcut ([Environment]::GetFolderPath("Programs"))

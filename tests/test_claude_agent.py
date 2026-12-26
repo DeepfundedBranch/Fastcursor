@@ -58,13 +58,13 @@ class FakeExecutor:
         if not self.allowed:
             raise Declined("You answered No.")
 
-    def run_step(self, step, element=None, source="", window=None):
+    def run_step(self, step, element=None, source="", window=None, onto=None):
         assert self.in_session and source == "claude"
         self.control.checkpoint()
         self.count += 1
         if error := self.errors.get(self.count):
             raise error
-        self.done.append((step.action, element.name if element else "", step.text))
+        self.done.append((step.action, element.name if element else "", onto.name if onto else step.text))
         self.surface.screen = [*self.surface.screen, element_for(self.count)]  # something always changes
         return StepResult(step, True)
 
@@ -612,3 +612,9 @@ def test_a_page_that_loads_for_ever_is_read_after_the_limit(kit, monkeypatch):
     k.browser.loading = lambda: True
     start = time.monotonic()
     assert k.run().ok and time.monotonic() - start < 1
+
+
+def test_a_drag_gets_both_elements(kit):
+    k = kit("drag 1 to 2\ndone")
+    k.run("put the first one onto the second one")
+    assert k.executor.done == [("drag", "Save", "Name")]
