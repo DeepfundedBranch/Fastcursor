@@ -12,6 +12,7 @@ from ..model import Rect
 
 if sys.platform == "win32":
     import ctypes
+    import winreg
     from ctypes import wintypes as w
 
     from ..win.windows import claim_input
@@ -21,6 +22,7 @@ if sys.platform == "win32":
     WM_MOUSEACTIVATE, MA_NOACTIVATE = 0x21, 3
     WS_EX_TRANSPARENT, WS_EX_TOOLWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE = 0x20, 0x80, 0x80000, 0x08000000
     MONITOR_DEFAULTTONEAREST = 2
+    SPI_GETMESSAGEDURATION = 0x2016
     DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND = 20, 33, 2
 
     WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
@@ -45,6 +47,7 @@ if sys.platform == "win32":
     _call_proc = _bind(
         _user32, "CallWindowProcW", ctypes.c_ssize_t, ctypes.c_ssize_t, w.HWND, w.UINT, w.WPARAM, w.LPARAM
     )
+    _system_parameter = _bind(_user32, "SystemParametersInfoW", w.BOOL, w.UINT, w.UINT, ctypes.c_void_p, w.UINT)
     _procs: list = []  # Windows calls these for as long as the windows exist
     _monitor_at = _bind(_user32, "MonitorFromPoint", w.HMONITOR, w.POINT, w.DWORD)
     _monitor_info = _bind(_user32, "GetMonitorInfoW", w.BOOL, w.HMONITOR, ctypes.POINTER(MONITORINFO))
@@ -52,6 +55,19 @@ if sys.platform == "win32":
         _shcore, "GetDpiForMonitor", ctypes.c_long, w.HMONITOR, ctypes.c_int, w.LPUINT, w.LPUINT
     )  # fmt: skip
     _dwm_set = _bind(_dwmapi, "DwmSetWindowAttribute", ctypes.c_long, w.HWND, w.DWORD, ctypes.c_void_p, w.DWORD)
+
+    def text_scale() -> float:
+        """What the user chose in Windows under Accessibility, Text size: 1.0 to 2.25."""
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Accessibility") as key:
+                return min(max(winreg.QueryValueEx(key, "TextScaleFactor")[0] / 100, 1.0), 2.25)
+        except (OSError, TypeError):  # it only exists after the first change
+            return 1.0
+
+    def message_ms() -> int:
+        """How long messages stay at least: Accessibility, Visual effects, Dismiss notifications after."""
+        seconds = w.ULONG()
+        return seconds.value * 1000 if _system_parameter(SPI_GETMESSAGEDURATION, 0, ctypes.byref(seconds), 0) else 0
 
     def monitor_at(window: tk.Misc, x: int, y: int) -> tuple[Rect, float]:
         """Work area (without the taskbar) and scale of the monitor at, or nearest to, a screen point."""
@@ -108,6 +124,12 @@ if sys.platform == "win32":
             _dwm_set(hwnd, attribute, ctypes.byref(ctypes.c_int(value)), 4)
 
 else:
+
+    def text_scale() -> float:
+        return 1.0
+
+    def message_ms() -> int:
+        return 0
 
     def monitor_at(window: tk.Misc, x: int, y: int) -> tuple[Rect, float]:
         return Rect(0, 0, window.winfo_screenwidth(), window.winfo_screenheight()), 1.0

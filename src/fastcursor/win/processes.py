@@ -21,6 +21,7 @@ from .winapi import (
     Process32FirstW,
     Process32NextW,
     SHQueryUserNotificationState,
+    SystemParametersInfoW,
     last_error,
 )
 
@@ -28,6 +29,7 @@ _TH32CS_SNAPPROCESS = 2
 _INVALID_HANDLE = HANDLE(-1).value
 _QUERY_LIMITED_INFORMATION, _TOKEN_QUERY, _TOKEN_INTEGRITY_LEVEL = 0x1000, 0x0008, 25
 _ERROR_ACCESS_DENIED = 5
+_GET_SCREEN_READER = 0x46  # SPI_GETSCREENREADER
 _HIGH_INTEGRITY = 0x3000
 _D3D_FULL_SCREEN = 3
 
@@ -58,6 +60,12 @@ def running_processes() -> set[str]:
 def fullscreen_game() -> bool:
     state = ctypes.c_int()
     return SHQueryUserNotificationState(ctypes.byref(state)) == 0 and state.value == _D3D_FULL_SCREEN
+
+
+def screen_reader() -> bool:
+    """Narrator, NVDA, JAWS and others tell Windows that they run."""
+    on = ctypes.c_int()
+    return bool(SystemParametersInfoW(_GET_SCREEN_READER, 0, ctypes.byref(on), 0) and on.value)
 
 
 @cache

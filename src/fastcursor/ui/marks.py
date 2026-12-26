@@ -1,16 +1,20 @@
-"""What Claude shows on top of all windows: circles, coloured areas and texts. Every click goes through them."""
+"""What is on top of all windows: circles, coloured areas and texts from Claude, and the numbers for clicks by voice.
+
+Every click goes through them.
+"""
 
 from __future__ import annotations
 
 import sys
 import tkinter as tk
+from collections.abc import Sequence
 from dataclasses import dataclass
 from itertools import chain
 
 from ..model import Mark, Rect
 from . import win_style
 from .panel import reading_ms
-from .window import ACCENT, BACKGROUND, RED, TEXT, Fonts, Window, fit
+from .window import ACCENT, BACKGROUND, BLACK, RED, TEXT, Fonts, Window, fit
 
 SHOW_MS = 9000  # and the time to read the texts
 LOOK_MS = 200
@@ -128,14 +132,7 @@ class Marks:
         if not parts:
             layer.hide()
             return
-        layer.place(
-            Rect(
-                min(r.left for r in parts) - EDGE,
-                min(r.top for r in parts) - EDGE,
-                max(r.right for r in parts) + EDGE,
-                max(r.bottom for r in parts) + EDGE,
-            )
-        )
+        layer.place(_around(parts))
 
     def _circle(self, rect: Rect) -> Rect:
         """Draws it around the area. An ellipse does not fit around long or large things: they get round corners."""
@@ -197,7 +194,65 @@ class Marks:
                            fill=TEXT, anchor="nw")  # fmt: skip
 
     def _monitor(self, rect: Rect | None) -> tuple[Rect, float]:
-        return win_style.monitor_at(self._root, *(rect.center if rect else (0, 0)))
+        return self._fonts.monitor_at(*(rect.center if rect else (0, 0)))
+
+
+class Numbers:
+    """1, 2, 3 and so on at what can be clicked. They go away when their window moves or another one comes."""
+
+    def __init__(self, root: tk.Tk, fonts: Fonts):
+        self._root, self._fonts = root, fonts
+        self.layer = Layer(root, fonts)
+        self._front: tuple[int, Rect | None] = 0, None
+        self._timer = ""
+        self.boxes: list[Rect] = []
+
+    def show(self, places: Sequence[Rect]) -> None:
+        if self._timer:
+            self._root.after_cancel(self._timer)
+            self._timer = ""
+        canvas, self.boxes = self.layer.canvas, []
+        canvas.delete("all")
+        if not places:
+            self.layer.hide()
+            return
+        for number, place in enumerate(places, 1):
+            self._write(str(number), place)
+        self.layer.place(_around(self.boxes))
+        self._front = _front()
+        self._timer = self._root.after(LOOK_MS, self._look)
+
+    def _write(self, text: str, place: Rect) -> None:
+        """At the left edge, in the middle of its height. A number moves right when another one is there."""
+        work, scale = self._fonts.monitor_at(*place.center)
+        font, pad = self._fonts.get(round(13 * scale), True), round(3 * scale)
+        width, height = font.measure(text) + 2 * pad, font.metrics("linespace")
+        x = max(work.left, min(place.left, work.right - width))
+        y = max(work.top, min(place.center[1] - height // 2, work.bottom - height))
+        while (
+            any(_overlap(Rect(x, y, x + width, y + height), box) for box in self.boxes) and x + 2 * width < work.right
+        ):
+            x += width + 1
+        self.boxes.append(Rect(x, y, x + width, y + height))
+        canvas = self.layer.canvas
+        canvas.create_rectangle(x, y, x + width, y + height, fill=YELLOW, outline=BLACK, width=max(round(scale), 1))
+        canvas.create_text(x + width // 2, y + height // 2, text=text, font=font, fill=BLACK)
+
+    def _look(self) -> None:
+        self._timer = ""
+        if _front() != self._front:
+            self.show([])
+        else:
+            self._timer = self._root.after(LOOK_MS, self._look)
+
+
+def _around(parts: Sequence[Rect]) -> Rect:
+    return Rect(
+        min(r.left for r in parts) - EDGE,
+        min(r.top for r in parts) - EDGE,
+        max(r.right for r in parts) + EDGE,
+        max(r.bottom for r in parts) + EDGE,
+    )
 
 
 def _overlap(a: Rect, b: Rect) -> bool:

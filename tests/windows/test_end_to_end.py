@@ -10,6 +10,7 @@ import ctypes
 import io
 import math
 import os
+import queue
 import re
 import shutil
 import signal
@@ -19,10 +20,12 @@ import threading
 import time
 import traceback
 from concurrent.futures import Future
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from PIL import Image, ImageChops, ImageGrab
 
@@ -40,7 +43,7 @@ from fastcursor.chrome import Chrome, find_chrome
 from fastcursor.claude.usage import Usage
 from fastcursor.errors import FastcursorError
 from fastcursor.model import Element, Route, RunResult, Step, StepResult, stroke
-from fastcursor.voice import Recognizer, Voice, installed
+from fastcursor.voice import RATE, Recognizer, Voice, installed
 from fastcursor.win import create_desktop, processes, winapi
 from fastcursor.win import input as sent
 
@@ -136,10 +139,10 @@ class Player:
         app.ui.status = self._copied(app.ui.status, lambda status: self.statuses.append(replace(status)))
 
     def _watched(self, handle):
-        def watched(command: str) -> RunResult:
+        def watched(command: str, *more) -> RunResult:
             result: RunResult | Exception = RuntimeError("no result")
             try:
-                result = handle(command)
+                result = handle(command, *more)
                 timings.extend((command, step) for step in result.results)
                 return result
             except Exception as e:
@@ -393,27 +396,112 @@ def test_hotkey_opens_the_box_and_a_typed_command_opens_notepad(tmp_path, play, 
 SPEECH_MODEL = Path(os.environ.get("FASTCURSOR_TEST_SPEECH_MODEL", "no model"))
 
 
-@pytest.mark.skipif(not installed(SPEECH_MODEL), reason="needs the speech model")
-def test_a_spoken_command_opens_notepad(tmp_path, play):
-    """The real key, the real model and the voice of Windows. Only the microphone is replaced."""
-    from fastcursor.win.speech import speak
+class Room:
+    """A microphone that hears what say() plays, and otherwise silence. `quiet` is set after the last word."""
 
-    class Speaker:
-        def record(self, held, on_open):
-            on_open()
-            while held():
-                time.sleep(0.01)
-            return sound
+    heard_until = 0.0
+
+    def __init__(self):
+        self._sounds: queue.SimpleQueue = queue.SimpleQueue()
+        self.quiet = threading.Event()
+
+    def say(self, text: str) -> None:
+        from fastcursor.win.speech import speak
+
+        sound = speak(text)
+        self.quiet.clear()
+        self._sounds.put(sound)
+
+    @contextmanager
+    def stream(self, received):
+        over = threading.Event()
+
+        def play() -> None:
+            block, step, rest = 800, 0.05, np.zeros(0, np.float32)
+            while not over.wait(step / 2):  # twice as fast as a real one
+                if len(rest) < block and not self._sounds.empty():
+                    rest = np.concatenate([rest, self._sounds.get(), np.zeros(RATE, np.float32)])
+                now, rest = rest[:block], rest[block:]
+                received(np.pad(now, (0, block - len(now))))
+                if not len(rest) and self._sounds.empty():
+                    self.quiet.set()
+
+        threading.Thread(target=play, name="room", daemon=True).start()
+        try:
+            yield self
+        finally:
+            over.set()
+
+    def now(self) -> float:
+        return 0.0
+
+    def alive(self) -> bool:
+        return True
+
+
+@pytest.mark.skipif(not installed(SPEECH_MODEL), reason="needs the speech model")
+@pytest.mark.timeout(180)
+def test_without_hands(tmp_path, play, picture):
+    """No key and no mouse: open a program, write, click by number, and answer a question."""
 
     def story(p: Player) -> None:
         known = pids("notepad.exe")
-        p.app.voice.recognizer.text(sound)  # the model is loaded
+        room.say("computer, open notepad")
+        result = p.end(60)  # the model is still loading
+        assert (result.outcome, result.error) == ("done", "") and pids("notepad.exe") - known
+        p.notepad = winapi.GetForegroundWindow()
+        room.say("open paint")  # not for us
+        room.say("computer, type hello world")
+        assert p.end().outcome == "done"
+        p.wait_for_text("hello world")
+
+        room.say("computer, show numbers")
+        assert p.end().outcome == "done"
+        wait_until(lambda: p.ui._numbers.layer.visible, "the numbers")
+        time.sleep(0.3)
+        picture("numbers", ImageGrab.grab())
+        names = [e.name for e in p.app.router.numbers._elements]
+        before = p.desktop.foreground().rect
+        room.say(f"computer, click {names.index('Maximize') + 1}")
+        result = p.end()
+        assert (result.outcome, result.error) == ("done", ""), names
+        wait_until(lambda: p.desktop.foreground().rect.width > before.width, "a larger window")
+        room.say("computer, hide numbers")
+        assert p.end().outcome == "done"
+        wait_until(lambda: not p.ui._numbers.layer.visible, "no numbers")
+
+        # Notepad asks whether to save. This answer can lose a text, so the app asks too.
+        room.say("computer, close window")
+        p.end()
+        wait_until(lambda: any(e.name == "Don't Save" for e in p.desktop.elements()), "the question of Notepad")
+        room.say("computer, click don't save")
+        wait_until(lambda: p.front_is(p.ui._dialog), "the question of the app")
+        picture("question", ImageGrab.grab())
+        room.say("yes")  # a voice in the room
+        room.say("computer, no")
+        assert p.end().outcome == "declined"
+        assert pids("notepad.exe") - known and p.app.backend.calls == []
+
+    room = Room()
+    play(make_app(tmp_path, voice=Voice(Recognizer(SPEECH_MODEL), room)), story)
+
+
+@pytest.mark.skipif(not installed(SPEECH_MODEL), reason="needs the speech model")
+def test_a_spoken_command_opens_notepad(tmp_path, play):
+    """The real key, the real model and the voice of Windows. Only the microphone is replaced."""
+
+    def story(p: Player) -> None:
+        known = pids("notepad.exe")
+        p.app.voice.recognizer.text(np.zeros(RATE, np.float32))  # the model is loaded
+        wait_until(lambda: p.app.ears.open, "the microphone")
         held = [sent.VK[name] for name in HOTKEY.split("+")]
         sent._send([sent._key(code) for code in held])
         try:
             wait_until(lambda: p.ui._listening.visible, "the sign for the microphone")
             time.sleep(TAP_S)
             assert p.ui._listening.visible and not p.app._busy.is_set()
+            room.say("open notepad")  # without the wake word, because the key is down
+            assert room.quiet.wait(10)
         finally:
             sent._send([sent._key(code, up=True) for code in held])
         start = time.perf_counter()
@@ -424,8 +512,8 @@ def test_a_spoken_command_opens_notepad(tmp_path, play):
         assert not p.ui._listening.visible and pids("notepad.exe") - known
         assert p.statuses[-1].goal.casefold() == "open notepad"
 
-    sound = speak("open notepad")
-    play(make_app(tmp_path, voice=Voice(Recognizer(SPEECH_MODEL), Speaker())), story)
+    room = Room()
+    play(make_app(tmp_path, voice=Voice(Recognizer(SPEECH_MODEL), room)), story)
 
 
 def test_claude_types_unicode_and_the_saved_route_replays_it(tmp_path, play):

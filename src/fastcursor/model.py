@@ -87,6 +87,13 @@ def drag_end(text: str) -> str:
     return f"{text} pixels" if drag_way(text) else f"to {text}"
 
 
+# Roles that show something or hold other elements. Nobody means them with "click".
+PASSIVE = frozenset(
+    "text statictext label image graphic heading group pane window titlebar toolbar statusbar separator "
+    "list table region progressbar".split()
+)
+
+
 @dataclass(frozen=True, slots=True)
 class Rect:
     """Physical screen pixels. The virtual desktop can have negative coordinates."""

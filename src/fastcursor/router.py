@@ -8,7 +8,7 @@ import time
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qsl, urlsplit
 
-from . import commands, matching, recording
+from . import commands, matching, numbers, recording
 from .control import RunControl
 from .errors import Blocked, ClaudeUnavailable, Declined, FastcursorError, Stopped
 from .interfaces import UI, Browser, Desktop
@@ -41,10 +41,12 @@ class Router:
         self.desktop, self.browser, self.store, self.stats = desktop, browser, store, stats
         self.executor, self.agent, self.ui, self.control = executor, agent, ui, control
         self.saver = RouteSaver(ui, store, desktop)
+        self.numbers = numbers.Numbers(desktop, executor, ui)
         self._status = Status()
         self._offer: tuple[list[Step], RouteMatch | None] | None = None  # what to save after this command
+        self._last: tuple[str, list[Step], RouteMatch | None] | None = None  # what save_last() saves
 
-    def handle(self, command: str) -> RunResult:
+    def handle(self, command: str, spoken: bool = False) -> RunResult:
         """Run one command. Everything that goes wrong on purpose is in the result and on the screen."""
         self.control.begin()
         self._status = Status(goal=command.strip(), started=time.monotonic())
@@ -57,16 +59,26 @@ class Router:
         except FastcursorError as e:
             result = RunResult(False, _outcome(e), error=str(e))
         finally:  # also after a bug, or the panel would say "Running" for ever
+            self.numbers.again()
             self.desktop.end_command()
             self._show(_STATES.get(result.outcome, "failed"), result.error or self._status.message or "Done.")
         if result.outcome in ("failed", "blocked"):
             self.ui.notify(result.error, error=True)
         if self._offer and result.ok:
-            # The form waits for the user, so it must not hold up the next command.
-            threading.Thread(
-                target=self._offer_save, args=(command, *self._offer), name="save-form", daemon=True
-            ).start()
+            self._last = command, *self._offer
+            if spoken:  # a form in front of the next spoken command is no help to someone without a keyboard
+                self.ui.notify('To keep this, say "save this command". Then it works without Claude.')
+            else:
+                self.save_last()
         return result
+
+    def save_last(self) -> bool:
+        """Show the form for the last command that Claude carried out. False when there is none."""
+        last, self._last = self._last, None
+        if last:
+            # The form waits for the user, so it must not hold up the next command.
+            threading.Thread(target=self._offer_save, args=last, name="save-form", daemon=True).start()
+        return bool(last)
 
     def suggest(self, text: str) -> list[str]:
         """At most 3 commands for the command box while the user types. Reads only the apps and the routes."""
@@ -91,6 +103,8 @@ class Router:
     def _run(self, command: str) -> RunResult:
         if not command.strip():
             raise FastcursorError("The command is empty.")
+        if result := self._by_number(command):
+            return result
         think = _THINK.match(command)
         if not think and (direct := commands.parse(command, self.desktop, self.browser, self.executor.check_front)):
             # Braces that the user typed are text, not parameters, so each one stands for itself.
@@ -114,6 +128,29 @@ class Router:
             if choice < len(usable):
                 return self._run_route(command, usable[choice])
         return self._ask_claude(command, [])
+
+    def _by_number(self, command: str) -> RunResult | None:
+        """ "show numbers", "hide numbers" and "5"."""
+        text = numbers.simple(command)
+        if text in numbers.SHOW:
+            count = self.numbers.show()
+            if not count:
+                self.numbers.hide()
+                raise FastcursorError("Nothing that can be clicked was found in this window.")
+            self._status.message = f"Say or type a number from 1 to {count}."
+            return RunResult(True, "done")
+        found = self.numbers.step(command)
+        self.numbers.clear()
+        if text in numbers.HIDE:
+            self.numbers.hide()
+            return RunResult(True, "done")
+        if not found:
+            return None
+        step, element, window = found
+        self._status.step_total = self._status.step_number = 1
+        self._status.step = step.describe()
+        self._show("running")
+        return RunResult(True, "done", [self.executor.run_step(step, element, "builtin", window)])
 
     def _run_route(self, command: str, match: RouteMatch) -> RunResult:
         route = match.route

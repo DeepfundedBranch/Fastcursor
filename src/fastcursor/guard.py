@@ -69,7 +69,10 @@ class GameGuard:
 
 
 class PointerGuard:
-    """Pauses the command when the user moves the mouse. Watches only inside `with guard:`."""
+    """Pauses the command when the user moves the mouse. Watches only inside `with guard:`.
+
+    With the threshold 0 it never does: a head mouse or an eye tracker moves the pointer all the time.
+    """
 
     def __init__(self, desktop: Desktop, control: RunControl, threshold: int):
         self._desktop, self._control, self._threshold = desktop, control, threshold
@@ -84,12 +87,14 @@ class PointerGuard:
         self._free_until = 0.0
         self._done.clear()
         self._thread = threading.Thread(target=self._watch, name="pointer guard", daemon=True)
-        self._thread.start()
+        if self._threshold > 0:
+            self._thread.start()
         return self
 
     def __exit__(self, *_) -> None:
         self._done.set()
-        self._thread.join()
+        if self._threshold > 0:
+            self._thread.join()
 
     @contextmanager
     def suspended(self) -> Iterator[None]:

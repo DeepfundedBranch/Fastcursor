@@ -25,6 +25,8 @@ class Box(Window):
         self._draft = ""  # what the user typed
         self._at = 0  # 0: the draft, 1 and up: a suggestion, -1 and down: an earlier command
         self._busy = False
+        self.voice = False  # it is also listening while it is open
+        self._on_close: Callable[[], object] | None = None
         self._text = tk.StringVar(root)
         self._text.trace_add("write", self._changed)
         self.top.bind("<Return>", self._submit)
@@ -46,7 +48,9 @@ class Box(Window):
         self._note.pack(fill="x", padx=self.px(10), pady=(self.px(6), 0))
         self._draw()
 
-    def open(self) -> None:
+    def open(self, on_close: Callable[[], object] | None = None) -> None:
+        self._on_close = on_close
+        self._draw()
         area = self.adapt(*self.top.winfo_pointerxy())
         width = self.top.winfo_reqwidth()
         self.show(area.left + (area.width - width) // 2, area.top + area.height // 4, self._entry)
@@ -54,6 +58,9 @@ class Box(Window):
     def hide(self) -> None:
         super().hide()
         self._text.set("")
+        on_close, self._on_close = self._on_close, None
+        if on_close:
+            on_close()
 
     def set_busy(self, busy: bool) -> None:
         if busy != self._busy:
@@ -97,4 +104,5 @@ class Box(Window):
 
     def _draw(self) -> None:
         self._rows.show(self._suggestions, self._at - 1 if self._at > 0 else None)
-        self._note.configure(text=BUSY if self._busy else HINT, fg=WARNING if self._busy else MUTED)
+        hint = f"Type, or just speak. {HINT}" if self.voice else HINT
+        self._note.configure(text=BUSY if self._busy else hint, fg=WARNING if self._busy else MUTED)

@@ -20,9 +20,30 @@ class ShellUI(FakeUI):
         super().__init__(**kw)
         self.boxes, self.recording, self.closed = 0, False, threading.Event()
         self.listening = []
+        self.box_open, self.size, self.wake = False, 100, None
+        self.question, self.said = None, []  # answer() gets one, and takes `question`
 
-    def show_box(self):
+    def show_box(self, on_close=None):
         self.boxes += 1
+        self.box_open = True
+
+    def hide_box(self):
+        self.box_open = False
+
+    def answer(self, words, sure, since):
+        self.said.append((words, sure))
+        taken = self.question is not None and (sure or words == "no")
+        self.question = None if taken else self.question
+        return taken
+
+    def set_voice(self, box, wake):
+        self.wake = wake
+
+    def set_text_size(self, percent):
+        self.size = percent or 100
+
+    def text_size(self):
+        return self.size
 
     def set_recording(self, on, on_stop):
         self.recording = on
@@ -238,6 +259,7 @@ class FakeVoice:
 
     def __init__(self, says="", there=True):
         self.says, self.there, self.loaded, self.broken = says, there, 0, None
+        self.free = None
 
     def available(self):
         return self.there
@@ -253,10 +275,34 @@ class FakeVoice:
             time.sleep(0.001)
         show(False)
 
+    def ears(self, wake_word, pause_s, **callbacks):
+        self.free = FakeEars(**callbacks)
+        return self.free
+
     def text(self, sound):
         if isinstance(self.says, Exception):
             raise self.says
         return self.says
+
+
+class FakeEars:
+    """hear() is what someone near the microphone says, with the rules of the real ears about the sign."""
+
+    def __init__(self, heard, sign, problem, allowed):
+        self.heard, self.sign, self.problem, self.allowed = heard, sign, problem, allowed
+        self.always, self.armed, self.closed = False, False, False
+
+    def arm(self):
+        self.armed = True
+
+    def disarm(self):
+        self.armed = False
+
+    def close(self):
+        self.closed = True
+
+    def hear(self, text, sure=True):
+        self.heard(text, sure, time.monotonic())
 
 
 TALK = "ctrl+shift+space"
@@ -384,3 +430,141 @@ def test_a_taken_voice_key_is_no_reason_not_to_start(make):
     app.desktop.add_hotkey, app.settings.voice_hotkey = refuse, "f9"
     app.start()
     assert "voice_hotkey" in app.ui.notes[-1] and app.settings.hotkey in app.desktop.hotkeys
+
+
+# Without a key
+
+
+@pytest.fixture
+def free(make):
+    """An app that listens all the time."""
+    app = make(voice=FakeVoice(), apps=[AppEntry("Notepad", "notepad")])
+    app.start()
+    assert app.ears.always and app.ui.wake == "computer"
+    return app
+
+
+def test_a_command_without_a_key(free):
+    free.ears.hear("Open Notepad.")
+    wait_for(lambda: ("launch", "Notepad") in free.desktop.log)
+    assert free.ui.spoken and free.backend.calls == []
+
+
+def test_other_talk_does_nothing(free):
+    for text in ("Open Notepad.", "Stop.", "Yes.", "No, that is not right.", "Quit fastcursor."):
+        free.ears.hear(text, sure=False)
+    assert free._work.empty() and not free.control.stopped and not free.desktop.closed
+
+
+def test_stop_needs_no_wake_word_while_a_command_runs(free):
+    free._busy.set()
+    free.ears.hear("Pause.", sure=False)
+    assert not free.control.paused
+    free.ears.hear("Pause.")
+    assert free.control.paused
+    free.ears.hear("Stop!", sure=False)
+    assert free.control.stopped
+
+
+def test_questions_are_answered_by_voice(free):
+    free._busy.set()
+    free.ui._ui.question = "Delete it?"
+    free.ears.hear("Yes.", sure=False)
+    assert free.ui.question
+    free.ears.hear("Yes.")
+    assert not free.ui.question and free.ui.said[-1] == ("Yes", True)
+    free.ui._ui.question = "Delete it?"
+    free.ears.hear("No.", sure=False)
+    assert not free.ui.question and not free.control.stopped
+
+
+def test_yes_does_not_count_while_the_app_itself_speaks(free):
+    free._busy.set()
+    free.ui._ui.question = "Delete it?"
+    free.desktop.voice_until = float("inf")
+    free.ears.hear("Yes.")
+    assert free.ui.question and free.ui.said[-1] == ("Yes", False)
+    free._busy.clear()
+    free.ears.hear("Stop.", sure=False)  # no command runs, but the voice does
+    assert free.control.stopped and free.desktop.said[-1] == ""
+
+
+def test_the_box_also_listens(free, monkeypatch):
+    monkeypatch.setattr(fastcursor.app, "TAP_S", 60)
+    free.desktop.hotkeys[TALK]()
+    wait_for(lambda: free.ui.box_open and free.ears.armed)
+    free.suggest("ope")  # the user types
+    assert not free.ears.armed
+    free.open_box()
+    free.ears.hear("Open Notepad")
+    wait_for(lambda: ("launch", "Notepad") in free.desktop.log)
+    assert not free.ui.box_open
+
+
+def test_hands_free_can_be_turned_off_and_on(free):
+    free.ears.hear("Stop listening.")
+    assert not free.ears.always and free.ui.wake == "" and "tray menu" in free.ui.notes[-1]
+    assert not config.load(free.settings.data_dir).hands_free
+    label, toggle = free.desktop.menu[2][0], free.desktop.menu[2][1]
+    assert label() == "Turn hands-free on"
+    toggle()
+    assert free.ears.always and label() == "Turn hands-free off" and config.load(free.settings.data_dir).hands_free
+
+
+def test_without_a_microphone_only_hands_free_tells(free):
+    free.ears.problem("No device.")
+    assert free.ui.notes == ["Hands-free waits for a microphone. No device."]
+    free.settings.hands_free = False
+    free.ears.problem("No device.")
+    assert len(free.ui.notes) == 1
+
+
+def test_a_recording_can_be_stopped_by_voice(free):
+    free.start_recording()
+    free.ears.hear("Open Notepad.")
+    free.ears.hear("Stop.", sure=False)
+    assert free._events is not None
+    free.ears.hear("Stop recording.")
+    assert free._events is None and free._work.empty()
+
+
+def test_the_ears_close_with_the_app(free):
+    free.ears.hear("Quit fastcursor.")
+    assert free.ears.closed and free.desktop.closed
+
+
+# Help and settings
+
+
+def test_help(free):
+    free.ears.hear("What can I say?")
+    assert '"show numbers"' in free.ui.notes[-1] and 'Say "computer" first' in free.ui.notes[-1]
+    assert free.desktop.said[-1] == free.ui.notes[-1].replace("computer", " ")
+
+
+def test_settings_by_command(make):
+    app = make()
+    app.start()
+    app.submit("read aloud on")
+    assert app.settings.read_aloud == "on" and app.desktop.said[-1] == app.ui.notes[-1]
+    app.submit("bigger text")
+    assert app.ui.size == 125 and "125 %" in app.ui.notes[-1]
+    app.submit("hands free on")
+    assert "Voice commands are off" in app.ui.notes[-1]
+    saved = config.load(app.settings.data_dir)
+    assert (saved.read_aloud, saved.text_size) == ("on", 125)
+    assert app.backend.calls == [] and app._work.empty()
+
+
+def test_a_spoken_claude_command_is_saved_only_on_request(make):
+    ui = ShellUI(form=RouteForm("Save", "save my work", {}))
+    app = make(FakeBackend("key ctrl+s\ndone Saved."), ui, FakeVoice())
+    app.start()
+    app.submit("save this command")
+    assert "nothing to save" in ui.notes[-1]
+    app.ears.hear("Save my work")
+    wait_for(lambda: not app._busy.is_set())
+    assert 'say "save this command"' in ui.notes[-1] and ui.asked == []
+    app.ears.hear("Save this command.")
+    wait_for(lambda: app.store.routes)
+    assert [q[0] for q in ui.asked] == ["edit_route"]

@@ -71,6 +71,8 @@ def test_control_words():
     assert parse("look", SCREEN).end == "look"
     assert parse("fail there is no such button", SCREEN).message == "there is no such button"
     assert parse("done\nclick 1", SCREEN).actions == []
+    long = parse("done The page is about cats.\n\n- They sleep a lot.\nThey eat fish.", SCREEN)
+    assert long.message == "The page is about cats.\n- They sleep a lot.\nThey eat fish."
 
 
 @pytest.mark.parametrize(
@@ -355,7 +357,7 @@ def test_pick_drops_nameless_decoration_only():
 
 
 def test_system_prompt_is_short_and_shows_the_escapes_as_written():
-    assert len(prompt.SYSTEM) < 1950
+    assert len(prompt.SYSTEM) < 2000
     assert r"write \n for Enter and \\ for a backslash" in prompt.SYSTEM
 
 

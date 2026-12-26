@@ -11,7 +11,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Protocol
 
-from .model import AppEntry, Element, Mark, Monitor, RecordedEvent, Status, Target, WindowInfo
+from .model import AppEntry, Element, Mark, Monitor, RecordedEvent, Rect, Status, Target, WindowInfo
 
 PICTURE_SIDE = 1568  # pixels
 
@@ -204,6 +204,22 @@ class Desktop(Surface, Protocol):
     def screen_pictures(self, max_side: int = PICTURE_SIDE) -> list[bytes]:
         """One JPEG per monitor, the main one first."""
 
+    # The voice of Windows
+    def say(self, text: str) -> None:
+        """Read the text aloud, after what is being read. Returns at once."""
+
+    def hush(self) -> None:
+        """Stop reading aloud, and forget what was waiting."""
+
+    def beep(self) -> None:
+        """A short tone: the microphone is on. Returns at once."""
+
+    def spoke_until(self) -> float:
+        """The time.monotonic() at which the voice ended. In the future while it speaks."""
+
+    def screen_reader(self) -> bool:
+        """True while a program such as Narrator or NVDA reads the screen."""
+
     # Hotkeys, tray, recording
     def add_hotkey(self, keys: str, callback: Callable[[], None]) -> None:
         """RegisterHotKey. Raises FastcursorError when another program owns the keys."""
@@ -214,7 +230,8 @@ class Desktop(Surface, Protocol):
     def is_held(self, keys: str, any_key: bool = False) -> bool:
         """True while the last key of the hotkey is down, or with `any_key` also Ctrl, Shift and so on. No hook."""
 
-    def show_tray(self, tooltip: str, menu: list[tuple[str, Callable[[], None]]]) -> None: ...
+    def show_tray(self, tooltip: str, menu: list[tuple[str | Callable[[], str], Callable[[], None]]]) -> None:
+        """A function as a label is called each time that the menu opens."""
 
     def start_recording(self, on_event: Callable[[RecordedEvent], None], browser: Browser | None) -> None:
         """Install the low-level hooks. The only place in the app that does."""
@@ -224,7 +241,10 @@ class Desktop(Surface, Protocol):
 
 
 class UI(Protocol):
-    """What the core needs from the interface. Every method can be called from any thread."""
+    """What the core needs from the interface. Every method can be called from any thread.
+
+    Questions can also be answered by voice, see answer() in ui/tk_ui.py.
+    """
 
     def confirm(self, question: str, detail: str = "", saving: bool = False) -> bool:
         """Blocks until answered. No is the default, and the answer after Stop.
@@ -240,6 +260,9 @@ class UI(Protocol):
 
     def mark(self, mark: Mark) -> None:
         """Show it on top of all windows for some seconds. It lets every click through."""
+
+    def numbers(self, places: Sequence[Rect]) -> None:
+        """Show 1, 2, 3 and so on at these places of the screen. None at all for an empty list."""
 
     def unmark(self, notes: bool = True) -> None:
         """Take the marks away. Without `notes`, a note that belongs to no place stays."""

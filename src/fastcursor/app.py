@@ -11,9 +11,11 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import keys, recording
+from . import keys, own, recording
+from .aloud import Aloud
 from .config import GAMES_FILE, Settings
 from .control import RunControl
+from .ears import Ears
 from .errors import FastcursorError
 from .executor import Executor
 from .guard import GameGuard
@@ -23,12 +25,14 @@ from .router import Router
 from .stats import RouteStats
 from .steplog import StepLog
 from .vault import RouteStore
-from .voice import Voice
+from .voice import Voice, clean
 
 RECORD = {"record", "record route", "record a route", "start recording"}
 QUIT = {"quit fastcursor", "exit fastcursor", "close fastcursor"}
-# What the voice key can do while a command runs.
+# What a voice command can do while another command runs.
 STOP, PAUSE, RESUME = {"stop", "stop it", "cancel"}, {"pause"}, {"continue", "resume", "go on"}
+SAFE = STOP | {"no", "no thanks", "no thank you", "don't"}  # these also count without the wake word
+STOP_RECORDING = STOP | {"stop recording", "stop the recording", "end recording"}
 STILL_RUNNING = "A command is still running. Stop it first."
 TAP_S = 0.3  # a shorter press of the shared hotkey opens the command box
 KEYS_UP_S = 1.0  # the longest wait until Ctrl and Shift are up too
@@ -60,7 +64,7 @@ class SingleInstance:
 
 
 class App:
-    """`ui` needs the UI protocol plus show_box, set_recording, set_listening, mainloop and close (see ui/tk_ui.py)."""
+    """`make_ui` gives something with the UI protocol and the rest of the public methods in ui/tk_ui.py."""
 
     def __init__(
         self, settings: Settings, desktop: Desktop, browser: Browser, backend: Backend | None, usage, make_ui,
@@ -68,12 +72,13 @@ class App:
     ):  # fmt: skip
         self.settings, self.desktop, self.browser, self.backend, self.usage = settings, desktop, browser, backend, usage
         self.voice = voice if voice and settings.voice_hotkey and voice.available() else None
+        self.ears: Ears | None = None  # for voice commands without a key
         self._listening = threading.Lock()
         self.control = RunControl()
         self.log = StepLog(settings.log_dir)
         self.store = RouteStore(settings.routes_dir)
         self.stats = RouteStats(settings.stats_file)
-        self.ui = make_ui(self.control, self.submit, self.suggest)
+        self.ui = Aloud(make_ui(self.control, self.submit, self.suggest), desktop, settings)
         self.executor = Executor(desktop, browser, self.ui, self.control, settings, self.log)
         agent = None
         if backend:
@@ -82,7 +87,7 @@ class App:
             agent = ClaudeAgent(backend, self.executor, self.ui, usage, desktop, browser, self.log)
         self.router = Router(desktop, browser, self.store, self.stats, self.executor, agent, self.ui, self.control)
         self.guard = GameGuard(desktop, settings.games, self._game_found, self.stop_recording)
-        self._work: queue.SimpleQueue[str | None] = queue.SimpleQueue()
+        self._work: queue.SimpleQueue[tuple[str, bool] | None] = queue.SimpleQueue()
         self._busy = threading.Event()
         self._events: list[RecordedEvent] | None = None
         self._closing, self._closed = threading.Lock(), threading.Event()
@@ -106,8 +111,11 @@ class App:
         one_key = self.voice and self.settings.one_hotkey
         self.desktop.add_hotkey(self.settings.hotkey, self.listen if one_key else self.open_box)
         self.desktop.add_hotkey(self.settings.stop_hotkey, self.stop)
+        if self.settings.text_size:
+            self.ui.set_text_size(self.settings.text_size)
         if self.voice:
             self._start_voice()
+        hands_free = [(self._hands_free_label, self._toggle_hands_free)] if self.ears else []
         self.desktop.show_tray(
             f"fastcursor. Hold {self.settings.hotkey} to talk, tap it to type"
             if one_key
@@ -116,6 +124,7 @@ class App:
             [
                 ("Command box", self.open_box),
                 ("Record a route", self.start_recording),
+                *hands_free,
                 ("Quit", self.close),
             ],
         )
@@ -143,6 +152,8 @@ class App:
         watchdog.start()
         try:
             self.control.stop()
+            if self.ears:
+                self.ears.close()
             self.desktop.close()
         finally:
             self.guard.stop()
@@ -164,7 +175,9 @@ class App:
             self.ui.notify(STILL_RUNNING, error=True)
             return
         self._get_ready()
-        self.ui.show_box()
+        self.ui.show_box(self.ears.disarm if self.ears else None)
+        if self.ears:  # typing ends it, see suggest()
+            self.ears.arm()
 
     def _get_ready(self) -> None:
         """While the user types or speaks."""
@@ -182,21 +195,34 @@ class App:
             self.browser.connect_running()
 
     def suggest(self, text: str) -> list[str]:
+        """The user types in the command box."""
+        if self.ears:
+            self.ears.disarm()
         return self.router.suggest(text)
 
     def stop(self) -> None:
+        self.desktop.hush()
         if self._events is not None:
             self.stop_recording()
         else:
             self.control.stop()
             self.ui.unmark()
 
-    def submit(self, command: str) -> None:
+    def submit(self, command: str, spoken: bool = False) -> None:
         command = command.strip()
         if not command:
             return
         if command.casefold() in QUIT:
             self.close()
+        elif own.simple(command) in own.HELP:
+            self.ui.spoken = spoken
+            self._tell(own.help_text(self.settings, bool(self.ears)))
+        elif own.simple(command) in own.SAVE:
+            if not self.router.save_last():
+                self.ui.notify("There is nothing to save. Only a command that Claude carried out can be saved.")
+        elif change := own.change(command, self.settings, self.ui.text_size()):
+            self.ui.spoken = spoken
+            self._change(change)
         elif command.casefold() in RECORD:
             self.start_recording()
         elif self._events is not None:
@@ -205,13 +231,34 @@ class App:
             self.ui.notify(STILL_RUNNING, error=True)
         else:
             self._busy.set()
-            self._work.put(command)
+            self.ui.spoken = spoken
+            self._work.put((command, spoken))
+
+    def _tell(self, text: str) -> None:
+        self.ui.notify(text)
+        self.ui.say(text)
+
+    def _change(self, change: own.Change) -> None:
+        name, value, message = change
+        if name == "hands_free" and not self.ears:
+            self.ui.notify("Voice commands are off. fastcursor doctor tells why.", error=True)
+            return
+        try:
+            self.settings.change(name, value)
+        except OSError as e:
+            message += f" But settings.toml cannot be changed, so this ends with fastcursor: {e}"
+        if name == "hands_free":
+            self._set_hands_free()
+        elif name == "text_size":
+            self.ui.set_text_size(value)
+        self._tell(message)
 
     def _run_worker(self) -> None:
-        while (command := self._work.get()) is not None:
+        while work := self._work.get():
+            command, spoken = work
             start = time.perf_counter()
             try:
-                result = self.router.handle(command)
+                result = self.router.handle(command, spoken)
                 self.log.event("command", outcome=result.outcome, steps=len(result.results),
                                ms=round((time.perf_counter() - start) * 1000, 1))  # fmt: skip
             except Exception as e:  # a bug in one command must not end the app
@@ -231,6 +278,26 @@ class App:
             self.ui.notify(f"No voice commands: {e} Change voice_hotkey in settings.toml.", error=True)
             return
         self.voice.load()
+        self.ears = self.voice.ears(
+            self.settings.wake_word, self.settings.speech_pause, heard=self._heard, sign=self.ui.set_listening,
+            problem=self._no_microphone, allowed=lambda: not self.desktop.fullscreen_game(),
+        )  # fmt: skip
+        self._set_hands_free()
+
+    def _set_hands_free(self) -> None:
+        on = self.settings.hands_free
+        self.ears.always = on
+        self.ui.set_voice(box=True, wake=own.first_wake_word(self.settings) if on else "")
+
+    def _hands_free_label(self) -> str:
+        return f"Turn hands-free {'off' if self.settings.hands_free else 'on'}"
+
+    def _toggle_hands_free(self) -> None:
+        self.submit(f"hands free {'off' if self.settings.hands_free else 'on'}")
+
+    def _no_microphone(self, problem: str) -> None:
+        if self.settings.hands_free:  # otherwise the user only wanted to type
+            self.ui.notify(f"Hands-free waits for a microphone. {problem}")
 
     def listen(self) -> None:
         """The voice key went down. The thread of the hotkeys must stay free for Stop."""
@@ -245,6 +312,9 @@ class App:
         def held() -> bool:
             return self.desktop.is_held(key) and not self._closing.locked()
 
+        self.desktop.hush()
+        if self.ears:
+            self.ears.disarm()
         try:
             with ThreadPoolExecutor(1, "microphone") as helper:
                 sound = helper.submit(self.voice.record, held, self.ui.set_listening)
@@ -265,12 +335,32 @@ class App:
             self.ui.notify(f"Unexpected error: {type(e).__name__}: {e}", error=True)
         else:
             if not self._closing.locked():
-                self._spoken(command)
+                self._spoken(command, start, held=True)
         finally:
             self._listening.release()
 
-    def _spoken(self, command: str) -> None:
+    def _heard(self, text: str, sure: bool, started: float) -> None:
+        """The ears heard something. `sure`: with the wake word, or while the command box was open."""
+        command = clean(text)
         said = command.casefold()
+        if self._closing.locked() or not command:
+            return
+        if self._events is not None:
+            if sure and said in STOP_RECORDING:
+                self.stop_recording()
+        elif sure:
+            self._spoken(command, started)
+        elif said in SAFE and not self.ui.answer(said, sure=False, since=started) and said in STOP:
+            if self._busy.is_set() or self.desktop.spoke_until() > started:
+                self.stop()
+
+    def _spoken(self, command: str, started: float, held: bool = False) -> None:
+        """`started` is when the user began to speak, and `held` means with the key."""
+        said = command.casefold()
+        # Yes does not count while the voice of Windows speaks: the microphone could hear that instead of the user.
+        sure = held or self.desktop.spoke_until() < started
+        if self.ui.answer(command, sure, started):
+            return
         if said in STOP:
             self.stop()
         elif self._busy.is_set() and said in PAUSE:
@@ -281,12 +371,15 @@ class App:
             self.ui.notify(
                 f'"{command}" was not started. Say "stop", "pause" or "continue" while a command runs.', error=True
             )
+        elif not held:
+            self.ui.hide_box()
+            self.submit(command, spoken=True)
         else:
             # Word asks for its safe mode when Ctrl is down at its start, and Firefox does the same with Shift.
             end = time.monotonic() + KEYS_UP_S
             while self.desktop.is_held(self.settings.voice_hotkey, any_key=True) and time.monotonic() < end:
                 time.sleep(0.005)
-            self.submit(command)
+            self.submit(command, spoken=True)
 
     # Recording
 

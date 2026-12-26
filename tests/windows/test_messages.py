@@ -163,7 +163,7 @@ def wait_for_menu() -> winapi.RECT:
 
 def test_tray_icon_and_menu(thread):
     chosen = threading.Event()
-    thread.show_tray("fastcursor test", [("First", lambda: None), ("Second", chosen.set)])
+    thread.show_tray("fastcursor test", [("First", lambda: None), (lambda: "Second", chosen.set)])
     data = thread._tray
     assert data.hIcon, "no icon"
     if winapi.FindWindowExW(None, None, "Shell_TrayWnd", None):

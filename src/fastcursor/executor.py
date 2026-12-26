@@ -267,17 +267,17 @@ class Executor:
                 now = self._answer(lambda: _refresh(surface, element, locate.target_for(element))).rect
                 if not now or not now.width or not now.height:
                     raise ActionFailed(f"{locate.target_for(element).describe()} has no place on the screen.")
-                if surface is self._browser:
-                    width, height = self._browser.size()
-                    area = now.left / width, now.top / height, now.right / width, now.bottom / height
-                else:
-                    mark = replace(mark, rect=now)
-            if not mark.rect:
+                mark = replace(mark, rect=self._on_screen(surface, [now])[0])
+            else:
                 (left, top), (right, bottom) = self._pixels(surface, [area[:2], area[2:]])
                 mark = replace(mark, rect=Rect(left, top, right, bottom))
             self._marked = True
         self._ui.mark(mark)
         self._log.event("mark", kind=mark.kind)
+
+    def on_screen(self, elements: Sequence[Element]) -> list[Rect]:
+        """Where these elements of active() are, in pixels of the screen. All of them need a `rect`."""
+        return self._on_screen(self.active(), [e.rect for e in elements])
 
     def check_front(self) -> WindowInfo | None:
         """The program in front, after the checks for games and higher rights. Call this before you read the screen.
@@ -576,6 +576,15 @@ class Executor:
             return self._desktop.place(element, **options)
         place = self._browser.place(element, **options)
         return self._desktop.page_point(*place) if place else None
+
+    def _on_screen(self, surface: Surface, rects: Sequence[Rect]) -> list[Rect]:
+        """Elements of a page count from the corner of the page."""
+        if surface is not self._browser or not rects:
+            return list(rects)
+        width, height = self._browser.size()
+        corners = [p for r in rects for p in ((r.left / width, r.top / height), (r.right / width, r.bottom / height))]
+        pixels = self._pixels(surface, corners)
+        return [Rect(*start, *end) for start, end in zip(pixels[::2], pixels[1::2], strict=True)]
 
     def _pixels(self, surface: Surface, points: Sequence[tuple[float, float]]) -> list[tuple[int, int]]:
         """Points of the window or page, given as fractions, on the screen."""

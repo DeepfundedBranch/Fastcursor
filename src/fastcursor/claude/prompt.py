@@ -11,7 +11,20 @@ from urllib.parse import urlsplit
 
 from .. import keys
 from ..locate import target_for
-from ..model import DIRECTIONS, MAX_CORNERS, WINDOWS, Element, Mark, Rect, Step, Target, drag_level, drag_way, stroke
+from ..model import (
+    DIRECTIONS,
+    MAX_CORNERS,
+    PASSIVE,
+    WINDOWS,
+    Element,
+    Mark,
+    Rect,
+    Step,
+    Target,
+    drag_level,
+    drag_way,
+    stroke,
+)
 
 MAX_ACTIONS = 5
 MAX_PICTURE_ACTIONS = 20  # when Claude has a screenshot, to draw or to click several places
@@ -32,7 +45,7 @@ open APP         start an app or bring it up
 goto https://... open an address in the browser
 switch WINDOW    bring a window to the front
 done MESSAGE     last line, when the lines above it reach the goal. Keep the message short. \
-If the goal is a question, the message is the answer
+If the goal is a question, the message is the answer, in plain words that are easy to read and hear
 circle N TEXT    show the owner element N: a circle on the screen, with a short text if you like
 highlight N TEXT the same with a coloured area
 note TEXT        show the owner a text on the screen
@@ -81,10 +94,6 @@ _PLACE = re.compile(rf"at\s+{_XY}(?:\s+(.*))?", re.IGNORECASE)
 _CORNERS = re.compile(r"(?:at\s)?(?:[\d.,;%\s]|to)+", re.IGNORECASE)
 _DRAG = re.compile(r"(\S+)\s+(?:(?:on)?to\s+(\S+)|((?:up|down|left|right)\s+\d+))", re.IGNORECASE)
 _COMMON = frozenset("the and for with from into this that then click type open press button".split())
-_PASSIVE = frozenset(
-    "text statictext label image graphic heading group pane window titlebar toolbar statusbar separator "
-    "list table region progressbar".split()
-)
 # Controls without parts: a click in the middle does the same as a click anywhere else on them.
 _ONE_PIECE = frozenset("button link checkbox radio switch togglebutton menuitem tab option".split())
 # Quotes and angle brackets would let a name end its own quotes or the block that it is in.
@@ -155,9 +164,9 @@ def pick(elements: Sequence[Element], goal: str) -> list[Element]:
     def rank(element: Element) -> int:
         if element.focused or not wanted.isdisjoint(_WORD.findall(element.name.casefold())):
             return 0
-        return 1 if element.enabled and element.role not in _PASSIVE and element.name.strip() else 2
+        return 1 if element.enabled and element.role not in PASSIVE and element.name.strip() else 2
 
-    elements = [e for e in elements if e.name.strip() or e.value or e.role not in _PASSIVE]
+    elements = [e for e in elements if e.name.strip() or e.value or e.role not in PASSIVE]
     best = sorted(range(len(elements)), key=lambda i: (rank(elements[i]), i))[:MAX_ELEMENTS]
     return [elements[i] for i in sorted(best)]
 
@@ -206,7 +215,8 @@ def parse(reply: str, elements: Sequence[Element], picture: Picture | None = Non
     knows what the screen shows, so the numbers and `done` do not count any more.
     """
     decision, moved, scrolled = Decision(), False, False
-    for raw in reply.splitlines():
+    lines = reply.splitlines()
+    for number, raw in enumerate(lines, 1):
         line = _LIST_MARK.sub("", raw.strip()).strip()
         if not line or _FENCE.match(line):
             continue
@@ -222,6 +232,8 @@ def parse(reply: str, elements: Sequence[Element], picture: Picture | None = Non
             break
         if verb in ("done", "look", "fail"):
             decision.end, decision.message = verb, _unquote(rest)
+            if verb == "done" and rest:  # a longer answer can have several lines
+                decision.message = "\n".join(filter(None, [decision.message, *map(str.strip, lines[number:])]))
             if verb == "look" and rest.casefold().startswith("screen"):
                 decision.end = "screens"
             break
