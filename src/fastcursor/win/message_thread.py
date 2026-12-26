@@ -5,10 +5,11 @@ from __future__ import annotations
 import contextlib
 import ctypes
 import io
+import itertools
 import logging
 import queue
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import Future
 
 from .. import keys as key_names
@@ -52,6 +53,7 @@ _WM_CALL, _WM_TRAY = 0x8001, 0x8002  # WM_APP + n
 _NIN_SELECT = 0x0400  # a left click on the tray icon
 _MOD = {"alt": 1, "ctrl": 2, "shift": 4, "win": 8}
 _MOD_NOREPEAT = 0x4000
+_KEPT = 0x1000  # the first number for the keys of keep_key()
 _ERROR_HOTKEY_ALREADY_REGISTERED = 1409
 _NIM_ADD, _NIM_MODIFY, _NIM_DELETE, _NIM_SETVERSION = 0, 1, 2, 4
 _NIF = 0x01 | 0x02 | 0x04 | 0x80  # MESSAGE | ICON | TIP | SHOWTIP
@@ -118,6 +120,32 @@ class MessageThread:
 
         self.call(register)
 
+    @contextlib.contextmanager
+    def keep_key(self, keys: str) -> Iterator[None]:
+        """Until the end of the block, the last key of this shortcut reaches no program.
+
+        A key that is held repeats. When Ctrl or Shift comes up first, the program in front would get the rest alone:
+        spaces in a text, or a press on a button.
+        """
+        mods, vk = resolve(keys)
+        fewer = [some for count in range(len(mods)) for some in itertools.combinations(mods, count)]
+        numbers = range(_KEPT, _KEPT + len(fewer))
+
+        def register() -> None:  # Windows refuses one that another program has, and then the key goes there anyway
+            for number, some in zip(numbers, fewer, strict=True):
+                RegisterHotKey(self._window, number, sum(_MOD[m] for m in some) | _MOD_NOREPEAT, vk)
+
+        def unregister() -> None:
+            for number in numbers:
+                UnregisterHotKey(self._window, number)
+
+        self.call(register)
+        try:
+            yield
+        finally:
+            with contextlib.suppress(FastcursorError):  # the thread ended, and its hotkeys with it
+                self.call(unregister)
+
     def show_tray(self, tooltip: str, menu: Menu) -> None:
         def show() -> None:
             self._menu = menu
@@ -173,7 +201,8 @@ class MessageThread:
             if message == _WM_CALL:
                 self._run_calls()
             elif message == _WM_HOTKEY:
-                self._callbacks.put(self._hotkeys[wparam])
+                if callback := self._hotkeys.get(wparam):  # None for a key that is only kept
+                    self._callbacks.put(callback)
             elif message == _WM_TRAY:
                 if lparam & 0xFFFF in (_WM_CONTEXTMENU, _NIN_SELECT):
                     self._open_menu(wparam)

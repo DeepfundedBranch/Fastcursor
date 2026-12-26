@@ -182,7 +182,8 @@ def _repeat(m: re.Match, desktop: Desktop, browser: Browser | None) -> Direct | 
 
 
 def _press(m: re.Match, desktop: Desktop, browser: Browser | None) -> Direct | None:
-    for text in (m[1], m[1].replace(" ", "+")):  # "page down" is a key, "ctrl shift t" is a shortcut
+    # "page down" is a key, "ctrl shift t" and "ctrl-shift-t" are shortcuts
+    for text in (m[1], m[1].replace(" ", "+"), re.sub("[ -]", "+", m[1])):
         try:
             shortcut = keys.normal(text)
         except ValueError:

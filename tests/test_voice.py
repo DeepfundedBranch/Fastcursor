@@ -18,6 +18,8 @@ LOUD = np.full(voice.RATE, 0.1, np.float32)
         ("Press Tab one time", "Press Tab 1 time"),
         ("Go to github.com.", "Go to github.com"),
         ("Quit fast cursor.", "Quit fastcursor"),
+        ("Quitfast cursor.", "Quit fastcursor"),
+        ("Open Fast Cursor.", "Open fastcursor"),
         ("Type I called three times.", "Type I called three times"),
         ("Is this on?", "Is this on"),
         ("Open One Note", "Open One Note"),
@@ -55,9 +57,10 @@ def test_no_command_without_words(library, tmp_path):
     for sound, problem in ((LOUD[:100], "too short"), (LOUD * 0, "gave no sound")):
         with pytest.raises(FastcursorError, match=problem):
             recognizer.text(sound)
-    library.hears = " . "
-    with pytest.raises(FastcursorError, match="No words"):
-        recognizer.text(LOUD)
+    for noise in (" . ", "Mm-hmm.", "Okay."):
+        library.hears = noise
+        with pytest.raises(FastcursorError, match="No words"):
+            recognizer.text(LOUD)
 
 
 def test_a_broken_model_is_reported(library, tmp_path):
@@ -142,7 +145,7 @@ def test_a_new_microphone_is_found(monkeypatch):
         voice.DefaultMicrophone().record(lambda: False, lambda: None)
 
 
-def test_listen_always_takes_the_sign_away():
+def test_recording_always_takes_the_sign_away():
     shown = []
 
     class Broken:
@@ -151,5 +154,5 @@ def test_listen_always_takes_the_sign_away():
             raise FastcursorError("gone")
 
     with pytest.raises(FastcursorError, match="gone"):
-        voice.Voice(None, Broken()).listen(lambda: True, shown.append)
+        voice.Voice(None, Broken()).record(lambda: True, shown.append)
     assert shown == [True, False]

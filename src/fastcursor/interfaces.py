@@ -7,6 +7,7 @@ implementation of it. Nothing outside `fastcursor.win` may call the Windows API.
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -188,8 +189,11 @@ class Desktop(Surface, Protocol):
     def add_hotkey(self, keys: str, callback: Callable[[], None]) -> None:
         """RegisterHotKey. Raises FastcursorError when another program owns the keys."""
 
-    def is_held(self, keys: str) -> bool:
-        """True while the last key of the hotkey is down. No hook."""
+    def keep_key(self, keys: str) -> AbstractContextManager[None]:
+        """Inside this block, the last key of the hotkey reaches no program, also when Ctrl or Shift comes up first."""
+
+    def is_held(self, keys: str, any_key: bool = False) -> bool:
+        """True while the last key of the hotkey is down, or with `any_key` also Ctrl, Shift and so on. No hook."""
 
     def show_tray(self, tooltip: str, menu: list[tuple[str, Callable[[], None]]]) -> None: ...
 

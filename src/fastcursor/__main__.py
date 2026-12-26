@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import shutil
 import sys
 import traceback
 
@@ -23,7 +24,7 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("doctor", help="check permissions, scaling, Chrome and the Claude login")
     bench = commands.add_parser("bench", help="measure this computer")
     bench.add_argument("--no-claude", action="store_true", help="skip the one Claude call")
-    commands.add_parser("get-voice", help="download the speech model for voice commands (660 MB)")
+    commands.add_parser("get-voice", help="download the speech model for voice commands (650 MB)")
     args = parser.parse_args(argv)
     if sys.stdout:
         sys.stdout.reconfigure(errors="replace")  # a window title can hold characters that a pipe cannot take
@@ -71,11 +72,12 @@ def _get_voice(settings: Settings) -> int:
     from .voice import download, installed
 
     if not installed(settings.speech_model):
-        print(f"Downloading the speech model to {settings.speech_model} (660 MB)")
+        print(f"Downloading the speech model to {settings.speech_model} (650 MB)")
         try:
             download(settings.speech_model)
         except OSError as e:  # no connection, or no space
             raise FastcursorError(f"The download failed: {e}") from e
+    shutil.rmtree(settings.data_dir / "speech-model", ignore_errors=True)  # the older one with 25 languages
     print("The speech model is ready.")
     return 0
 

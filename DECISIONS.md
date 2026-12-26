@@ -85,10 +85,20 @@ Written while building, without asking. Each one can be changed.
 
 ## Voice
 
-- **Speech recognition runs on the PC**, with NVIDIA Parakeet v3 on the processor. It is free, no sound leaves the PC, and
+- **Speech recognition runs on the PC**, with NVIDIA Parakeet v2 on the processor. It is free, no sound leaves the PC, and
   it needs no key. A command of 2 seconds took about 0.15 s on a cloud computer with 4 processors. An online
   service would get the sound and usually needs a paid key.
-- **Hold a key to speak** (F9). The microphone runs only while the key is down, and a sign shows it. fastcursor never
+- **English only.** The first model, v3, knows 25 languages and guesses one for each command. A short name such as
+  "WizTree" could come back in Russian. v2 has only English words, and heard "open WizTree" correctly in every test. It
+  often writes short texts with capitals: "type hello world" types "Hello World".
+- Half a second of noise can sound like "okay" or "mm-hmm" to the model. Such words alone are no command.
+- **One shortcut for speaking and typing.** Holding Ctrl+Shift+Space speaks. A press shorter than 0.3 s opens the command
+  box, so the box opens when the keys come up and not when they go down. With two different shortcuts, or without voice
+  commands, it opens at once.
+- When Ctrl or Shift comes up before Space, the held Space would go on as text or press a button. So Space, Ctrl+Space and
+  Shift+Space are hotkeys without a function while the shortcut is held. A command starts when all keys are up, at the
+  latest after 1 s, because Ctrl or Shift opens the safe mode of some programs at their start.
+- **Hold a key to speak.** The microphone runs only while the key is down, and a sign shows it. fastcursor never
   listens in the background, so a video or another person cannot give a command. No hook is needed: the hotkey tells when
   the key goes down, and then its state is read every 10 ms.
 - Recording goes on until the sound from the moment of the release has arrived, at most 0.5 s. Otherwise the last word

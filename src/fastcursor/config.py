@@ -61,8 +61,9 @@ vault_dir = ""
 hotkey = "ctrl+shift+space"
 stop_hotkey = "ctrl+alt+end"
 
-# Hold this key while you speak a command. Empty means no voice commands.
-voice_hotkey = "f9"
+# Hold these keys while you speak a command. When this is the same as hotkey, a tap opens the command box.
+# Empty means no voice commands.
+voice_hotkey = "ctrl+shift+space"
 
 # Full path of claude.exe. Empty means: search PATH, then use the copy inside the Agent SDK.
 claude_path = ""
@@ -81,6 +82,13 @@ mouse_pause_px = 12
 visible_mouse = false
 """
 
+# Files from the time when F9 was the key for voice commands.
+_OLD_VOICE = """\
+# Hold this key while you speak a command. Empty means no voice commands.
+voice_hotkey = "f9"
+"""
+_NEW_VOICE = DEFAULT_SETTINGS[DEFAULT_SETTINGS.index("# Hold these keys") :].partition("\n\n")[0] + "\n"
+
 
 @dataclass(slots=True)
 class Settings:
@@ -88,7 +96,7 @@ class Settings:
     vault_dir: str = ""
     hotkey: str = "ctrl+shift+space"
     stop_hotkey: str = "ctrl+alt+end"
-    voice_hotkey: str = "f9"
+    voice_hotkey: str = "ctrl+shift+space"
     claude_path: str = ""
     chrome_path: str = ""
     quiet_ms: int = 50
@@ -96,6 +104,11 @@ class Settings:
     mouse_pause_px: int = 12
     visible_mouse: bool = False
     games: frozenset[str] = field(default_factory=frozenset)
+
+    @property
+    def one_hotkey(self) -> bool:
+        """The same shortcut opens the command box and starts to listen."""
+        return bool(self.voice_hotkey) and keys.normal(self.voice_hotkey) == keys.normal(self.hotkey)
 
     @property
     def routes_dir(self) -> Path:
@@ -111,7 +124,7 @@ class Settings:
 
     @property
     def speech_model(self) -> Path:
-        return self.data_dir / "speech-model"
+        return self.data_dir / "speech-model-en"
 
     @property
     def stats_file(self) -> Path:
@@ -143,8 +156,12 @@ def load(data_dir: Path | None = None) -> Settings:
             (data_dir / name).write_text(text, encoding="utf-8")
 
     path = data_dir / SETTINGS_FILE
+    text = path.read_text(encoding="utf-8-sig")
+    if _OLD_VOICE in text:
+        text = text.replace(_OLD_VOICE, _NEW_VOICE)
+        path.write_text(text, encoding="utf-8")
     try:
-        raw = tomllib.loads(path.read_text(encoding="utf-8-sig"))
+        raw = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
         raise FastcursorError(f"{path} is not valid: {e}") from e
     settings = Settings(data_dir=data_dir)

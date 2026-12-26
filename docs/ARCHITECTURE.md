@@ -43,7 +43,7 @@ voice key -> microphone -> Voice -> Router
 | `safety.py` | `check(step, element, window, url, source) -> str \| None` (question to ask) or raises `Blocked`; `check_drag(...)` |
 | `guard.py` | `GameGuard(desktop, games, on_found, on_fullscreen)`, `PointerGuard(desktop, control, threshold)` |
 | `steplog.py` | `StepLog(folder)`: `write(source, StepResult)`, `event(name, **data)`, `close()` |
-| `voice.py` | `Voice(recognizer, microphone)`: `listen(held, show) -> str`; `Recognizer(folder)`: `load()`, `text(sound) -> str`; `download(folder)` |
+| `voice.py` | `Voice(recognizer, microphone)`: `record(held, show) -> sound`, `text(sound) -> str`; `Recognizer(folder)`: `load()`, `text(sound) -> str`; `download(folder)` |
 | `chrome/` | `Chrome(profile_dir, chrome_path)` implements `Browser` |
 | `claude/agent.py` | `ClaudeAgent(backend, executor, ui, usage, desktop, browser, log)`: `run(goal, status, done_steps) -> RunResult` |
 | `claude/sdk_backend.py` | `SdkBackend(settings, usage)` implements `Backend` |

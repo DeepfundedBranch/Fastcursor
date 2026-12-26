@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+from contextlib import contextmanager
 from dataclasses import replace
 
 from fastcursor import locate
@@ -85,7 +86,7 @@ class FakeDesktop(FakeSurface):
         self.moved = False
         self.covered, self.on_move = False, lambda: None
         self.hotkeys: dict[str, object] = {}
-        self.held, self.tray = False, ""
+        self.held, self.kept, self.tray = False, "", ""
         self.recording = None
         self.closed = False
 
@@ -177,7 +178,13 @@ class FakeDesktop(FakeSurface):
     def add_hotkey(self, keys, callback):
         self.hotkeys[keys] = callback
 
-    def is_held(self, keys):
+    @contextmanager
+    def keep_key(self, keys):
+        self.kept = keys
+        yield
+        self.kept = ""
+
+    def is_held(self, keys, any_key=False):
         return self.held
 
     def show_tray(self, tooltip, menu):

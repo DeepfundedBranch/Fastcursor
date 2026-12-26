@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sys
 import time
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -33,12 +34,16 @@ def recognizer():
         ("open youtube", "open youtube"),
         ("search for lofi music on youtube", "search for lofi music on youtube"),
         ("scroll down three times", "scroll down 3 times"),
-        ("press control shift t", "press ctrl shift t"),
+        ("press control shift t", "press ctrl-shift-t"),
         ("press alt f 4", "press alt f4"),
         ("close the window", "close the window"),
         ("type hello world", "type hello world"),
         ("stop", "stop"),
         ("quit fastcursor", "quit fastcursor"),
+        ("open wiztree", "open wiztree"),
+        ("open discord", "open discord"),
+        ("open obs studio", "open obs studio"),
+        ("drag volume to seventy percent", "drag volume to 70%"),
     ],
 )
 def test_spoken_commands(recognizer, show, spoken, command):
@@ -49,10 +54,17 @@ def test_spoken_commands(recognizer, show, spoken, command):
     assert heard.casefold() == command
 
 
-def test_noise_is_no_command(recognizer):
+def test_the_model_only_knows_english_letters():
+    words = (MODEL / "vocab.txt").read_text("utf-8")
+    assert "tree" in words and not [c for c in words if c.isalpha() and unicodedata.name(c)[:5] != "LATIN"]
+
+
+@pytest.mark.parametrize("seconds", [0.5, 2])
+@pytest.mark.parametrize("volume", [0.002, 0.02])
+def test_noise_is_no_command(recognizer, seconds, volume):
     import numpy as np
 
-    noise = np.random.default_rng(1).normal(0, 0.02, voice.RATE * 2).astype(np.float32)
+    noise = np.random.default_rng(1).normal(0, volume, int(voice.RATE * seconds)).astype(np.float32)
     with pytest.raises(voice.FastcursorError, match="No words"):
         recognizer.text(noise)
 

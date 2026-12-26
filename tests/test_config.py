@@ -45,6 +45,20 @@ def test_visible_mouse(tmp_path):
 
 
 def test_voice_can_be_turned_off(tmp_path):
-    assert config.load(tmp_path).voice_hotkey == "f9"
+    settings = config.load(tmp_path)
+    assert settings.voice_hotkey == settings.hotkey == "ctrl+shift+space" and settings.one_hotkey
     (tmp_path / config.SETTINGS_FILE).write_text("voice_hotkey = ''", "utf-8")
-    assert config.load(tmp_path).voice_hotkey == ""
+    settings = config.load(tmp_path)
+    assert settings.voice_hotkey == "" and not settings.one_hotkey
+
+
+def test_the_old_voice_key_is_replaced_once(tmp_path):
+    path = tmp_path / config.SETTINGS_FILE
+    old = 'vault_dir = "D:\\\\Zażółć"\n\n' + config._OLD_VOICE + "\nquiet_ms = 60\n"
+    path.write_text(old, "utf-8")
+    settings = config.load(tmp_path)
+    assert settings.one_hotkey and settings.quiet_ms == 60 and settings.vault_dir == "D:\\Zażółć"
+    new = path.read_text("utf-8")
+    assert new == old.replace(config._OLD_VOICE, config._NEW_VOICE) and config._NEW_VOICE in config.DEFAULT_SETTINGS
+    path.write_text(new.replace('voice_hotkey = "ctrl+shift+space"', 'voice_hotkey = "f9"'), "utf-8")
+    assert config.load(tmp_path).voice_hotkey == "f9"  # the user wants it

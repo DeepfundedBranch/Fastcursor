@@ -299,9 +299,12 @@ def resolve(keys: str) -> tuple[tuple[str, ...], int]:
     return tuple(m for m in key_names.MODIFIERS if m in mods or state & _LAYOUT_STATE.get(m, 0)), code & 0xFF
 
 
-def is_held(keys: str) -> bool:
-    """True while the last key of the shortcut is physically down."""
-    return bool(GetAsyncKeyState(resolve(keys)[1]) & 0x8000)
+def is_held(keys: str, any_key: bool = False) -> bool:
+    """True while the last key of the shortcut is physically down. With `any_key`, each of its keys counts."""
+    mods, vk = resolve(keys)
+    return bool(GetAsyncKeyState(vk) & 0x8000) or (
+        any_key and not held_modifiers().keys().isdisjoint(code for name in mods for code in HELD[name])
+    )
 
 
 def _key(vk: int, up: bool = False) -> INPUT:

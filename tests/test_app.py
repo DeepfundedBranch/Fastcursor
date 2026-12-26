@@ -4,6 +4,7 @@ import time
 import pytest
 from fakes import FakeBackend, FakeBrowser, FakeDesktop, FakeUI, element
 
+import fastcursor.app
 from fastcursor import config
 from fastcursor.app import App, SingleInstance
 from fastcursor.claude.usage import Usage
@@ -44,7 +45,8 @@ def wait_for(condition, limit=5):
 
 
 @pytest.fixture
-def make(tmp_path):
+def make(tmp_path, monkeypatch):
+    monkeypatch.setattr(fastcursor.app, "TAP_S", 0)  # every press of the talk key counts as holding it
     apps = []
 
     def _make(backend=None, ui=None, voice=None, **desktop):
@@ -234,7 +236,7 @@ class FakeVoice:
     """Hears `says` when the key comes up."""
 
     def __init__(self, says="", there=True):
-        self.says, self.there, self.loaded = says, there, 0
+        self.says, self.there, self.loaded, self.broken = says, there, 0, None
 
     def available(self):
         return self.there
@@ -242,21 +244,28 @@ class FakeVoice:
     def load(self):
         self.loaded += 1
 
-    def listen(self, held, show):
+    def record(self, held, show):
+        if self.broken:
+            raise self.broken
         show(True)
         while held():
             time.sleep(0.001)
         show(False)
+
+    def text(self, sound):
         if isinstance(self.says, Exception):
             raise self.says
         return self.says
 
 
+TALK = "ctrl+shift+space"
+
+
 def hold_and_speak(app, says):
     app.voice.says = says
     app.desktop.held = True
-    app.desktop.hotkeys["f9"]()
-    wait_for(lambda: app.ui.listening[-1:] == [True])
+    app.desktop.hotkeys[TALK]()
+    wait_for(lambda: app.ui.listening[-1:] == [True] and app.desktop.kept == TALK)
     app.desktop.held = False
     wait_for(lambda: not app._listening.locked())
     assert app.ui.listening[-1] is False
@@ -265,11 +274,49 @@ def hold_and_speak(app, says):
 def test_a_spoken_command_runs(make):
     app = make(voice=FakeVoice(), apps=[AppEntry("Notepad", "notepad")])
     app.start()
-    assert app.voice.loaded == 1 and "f9" in app.desktop.tray
+    assert app.voice.loaded == 1 and "Hold ctrl+shift+space to talk" in app.desktop.tray
     warmed = app.backend.warmed
     hold_and_speak(app, "Open Notepad")
     wait_for(lambda: ("launch", "Notepad") in app.desktop.log)
     assert app.backend.warmed == warmed + 1  # while the user spoke
+    assert app.ui.boxes == 0 and not app.desktop.kept
+
+
+def test_a_tap_opens_the_command_box(make, monkeypatch):
+    monkeypatch.setattr(fastcursor.app, "TAP_S", 60)
+    app = make(voice=FakeVoice("open notepad"))
+    app.start()
+    hold_and_speak(app, "open notepad")
+    app.voice.broken = FastcursorError("The microphone does not work")
+    app.desktop.hotkeys[TALK]()
+    wait_for(lambda: app.ui.boxes == 2 and not app._listening.locked())
+    assert app.ui.notes == [] and app.desktop.log == []
+
+
+def test_two_different_keys(make):
+    app = make(voice=FakeVoice())
+    app.settings.voice_hotkey = "f9"
+    app.start()
+    assert "speak with f9" in app.desktop.tray
+    app.desktop.hotkeys[app.settings.hotkey]()
+    assert app.ui.boxes == 1 and app.ui.listening == []
+    app.desktop.hotkeys["f9"]()
+    wait_for(lambda: app.ui.listening == [True, False])
+
+
+def test_the_command_waits_until_ctrl_and_shift_are_up(make):
+    app = make(voice=FakeVoice(), apps=[AppEntry("Notepad", "notepad")])
+    app.start()
+    down = threading.Event()
+    down.set()
+    app.desktop.is_held = lambda keys, any_key=False: down.is_set() if any_key else app.desktop.held
+    app.voice.says = "Open Notepad"
+    app.desktop.hotkeys[TALK]()
+    wait_for(lambda: app.ui.listening == [True, False])
+    time.sleep(0.05)
+    assert app.desktop.log == [] and app._listening.locked()
+    down.clear()
+    wait_for(lambda: ("launch", "Notepad") in app.desktop.log)
 
 
 def test_the_voice_key_controls_a_running_command(make):
@@ -298,10 +345,10 @@ def test_no_microphone_during_a_recording_or_a_game(make):
     app = make(voice=FakeVoice())
     app.start()
     app.start_recording()
-    app.desktop.hotkeys["f9"]()
+    app.desktop.hotkeys[TALK]()
     app.stop_recording()
     app.desktop.d3d_fullscreen = True
-    app.desktop.hotkeys["f9"]()
+    app.desktop.hotkeys[TALK]()
     assert app.ui.listening == [] and "Stop the recording first." in app.ui.notes
 
 
@@ -309,7 +356,7 @@ def test_closing_ends_listening(make):
     app = make(voice=FakeVoice("open notepad"))
     app.start()
     app.desktop.held = True
-    app.desktop.hotkeys["f9"]()
+    app.desktop.hotkeys[TALK]()
     wait_for(lambda: app.ui.listening == [True])
     app.close()
     wait_for(lambda: app.ui.listening == [True, False])
@@ -317,10 +364,11 @@ def test_closing_ends_listening(make):
     assert not app._busy.is_set()
 
 
-def test_without_the_model_the_voice_key_stays_free(make):
+def test_without_the_model_the_shortcut_opens_the_box_at_once(make):
     app = make(voice=FakeVoice(there=False))
     app.start()
-    assert "f9" not in app.desktop.hotkeys
+    app.desktop.hotkeys[TALK]()
+    assert app.ui.boxes == 1 and app.ui.listening == []
 
 
 def test_a_taken_voice_key_is_no_reason_not_to_start(make):
@@ -332,6 +380,6 @@ def test_a_taken_voice_key_is_no_reason_not_to_start(make):
             raise FastcursorError("Another program already uses the hotkey f9.")
         add(keys, callback)
 
-    app.desktop.add_hotkey = refuse
+    app.desktop.add_hotkey, app.settings.voice_hotkey = refuse, "f9"
     app.start()
     assert "voice_hotkey" in app.ui.notes[-1] and app.settings.hotkey in app.desktop.hotkeys

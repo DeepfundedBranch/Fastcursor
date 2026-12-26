@@ -104,7 +104,7 @@ def _hotkeys(settings: Settings, desktop: Desktop) -> Iterator[Check]:
         return
     desktop.start()
     names = ["hotkey", "stop_hotkey"]
-    if settings.voice_hotkey and installed(settings.speech_model):
+    if settings.voice_hotkey and installed(settings.speech_model) and not settings.one_hotkey:
         names.append("voice_hotkey")
     for name in names:
         keys = getattr(settings, name)
@@ -144,7 +144,8 @@ def _voice(settings: Settings) -> Iterator[Check]:
         yield Check(NOTE, "Voice", "off, because the speech model is missing. To get it, run: fastcursor get-voice")
     else:
         try:
-            yield Check(OK, "Voice", f"hold {settings.voice_hotkey} and speak. Microphone: {microphone_name()}")
+            tap = ", or tap it to type" if settings.one_hotkey else ""
+            yield Check(OK, "Voice", f"hold {settings.voice_hotkey} and speak{tap}. Microphone: {microphone_name()}")
         except FastcursorError as e:
             yield Check(WARN, "Voice", f"{e} Voice commands do not work without one.")
 
