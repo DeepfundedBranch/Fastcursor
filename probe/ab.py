@@ -33,6 +33,7 @@ def old():
 
 
 before = old()
+new_check = u._marks_dialog
 for window in desktop.windows():
     if window.app not in ("notepad.exe", "explorer.exe"):
         continue
@@ -41,6 +42,7 @@ for window in desktop.windows():
     times = {"old": [], "new": []}
     for _ in range(30):
         for name, reader in (("old", before), ("new", new)):
+            u._marks_dialog = new_check if name == "new" else (lambda p: p.GetCachedPropertyValue(u._IS_DIALOG))
             s = time.perf_counter()
             found = reader.elements(window, desktop._layers(window), False)
             times[name].append((time.perf_counter() - s) * 1000)
