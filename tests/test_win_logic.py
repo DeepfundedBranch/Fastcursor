@@ -422,7 +422,6 @@ def test_reading_a_busy_window_is_tried_again(pc, monkeypatch):
         return answer
 
     pc.fake.elements = read
-    monkeypatch.setattr(desktop, "_is_chromium", lambda window: False)
     assert pc.elements() == ["ready"]
     pc.fake.elements = lambda *_: (_ for _ in ()).throw(NotAnswering("busy"))
     monkeypatch.setattr(desktop, "ANSWER_S", 0.05)
@@ -766,7 +765,7 @@ def test_a_chromium_window_without_its_page_is_read_again(pc, monkeypatch):
     for _ in range(2):  # Chromium can stop describing the page, and then it takes time again
         answers = iter([[title_bar], empty, full])
         assert pc.elements() == full
-    monkeypatch.setattr(desktop, "CHROMIUM_WAIT_S", 0.05)
+    monkeypatch.setitem(desktop.PAGE_WAIT_S, desktop.CHROMIUM_CLASS, 0.05)
     answers = iter([empty] * 1000)
     assert pc.elements() == empty
     reads.clear()

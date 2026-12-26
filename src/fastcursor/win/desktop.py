@@ -18,7 +18,9 @@ from .settle import SettleWatcher
 from .uia import FIELDS, ITEMS, Layer, Uia, has_page, label
 
 CHROMIUM_CLASS = "Chrome_WidgetWin_"  # Electron programs too: Discord, Slack, VS Code, Spotify
-CHROMIUM_WAIT_S = 1.0
+FIREFOX_CLASS = "MozillaWindowClass"
+# Seconds until a page can be read. The first request makes Firefox load the service: 3 to 4.5 s in the cloud.
+PAGE_WAIT_S = {CHROMIUM_CLASS: 1.0, FIREFOX_CLASS: 8.0}
 ANSWER_S = 2.0
 MOVE_AWAY_S = 0.2
 APPS_WAIT_S = 8
@@ -37,7 +39,7 @@ class WindowsDesktop:
         self._thread = MessageThread()
         self._settle = SettleWatcher(self._thread)
         self._recorder = Recorder(self._element_at, self._focused_text, self.foreground)
-        self._no_page: set[int] = set()  # Chromium windows where waiting for the page did not help
+        self._no_page: set[int] = set()  # browser windows where waiting for the page did not help
         self._closed = False
 
     # Life
@@ -84,28 +86,30 @@ class WindowsDesktop:
         return self._uia.result()
 
     def elements(self) -> list[Element]:
-        """Chromium describes the page only after a program has asked for it, and stops when nobody asks any more.
+        """Browsers describe the page only after a program has asked for it. Chromium stops when nobody asks any more.
 
         The first answer then holds little more than the title bar. So ask again until the page is there.
         """
         window = self.foreground()
         if not window:
             return []
-        found = self._read(window)
-        if _is_chromium(window):
-            end = time.monotonic() + CHROMIUM_WAIT_S
-            while not has_page(found) and window.handle not in self._no_page:
-                if time.monotonic() > end:
-                    self._no_page.add(window.handle)
-                    break
-                time.sleep(0.02)
-                found = self._read(window)
-            if has_page(found):
-                self._no_page.discard(window.handle)
+        wait = _page_wait(window)
+        end = time.monotonic() + wait
+        found = self._read(window, max(wait, ANSWER_S))
+        if not wait:
+            return found
+        while not has_page(found) and window.handle not in self._no_page:
+            if time.monotonic() > end:
+                self._no_page.add(window.handle)
+                break
+            time.sleep(0.02)
+            found = self._read(window)
+        if has_page(found):
+            self._no_page.discard(window.handle)
         return found
 
-    def _read(self, window: WindowInfo) -> list[Element]:
-        end = time.monotonic() + ANSWER_S
+    def _read(self, window: WindowInfo, limit: float = ANSWER_S) -> list[Element]:
+        end = time.monotonic() + limit
         while True:
             try:
                 return self.uia.elements(window, self._layers(window), windows.is_dialog(window.handle))
@@ -337,6 +341,11 @@ class WindowsDesktop:
 
 def _is_chromium(window: WindowInfo) -> bool:
     return windows.class_name(window.handle).startswith(CHROMIUM_CLASS)
+
+
+def _page_wait(window: WindowInfo) -> float:
+    name = windows.class_name(window.handle)
+    return next((seconds for start, seconds in PAGE_WAIT_S.items() if name.startswith(start)), 0)
 
 
 def _refuse_password(element: Element) -> None:

@@ -115,42 +115,12 @@ timer.start()
 desktop = create_desktop()
 desktop.start()
 uia = desktop.uia
-
-print("A. a fresh client on a Firefox that nobody has asked before", flush=True)
 start()
 window = wait_window(desktop)
 desktop.activate(window)
-time.sleep(3)
-for i in range(2):
-    print(subprocess.run([sys.executable, "-c", CLIENT], capture_output=True, text=True).stdout, flush=True)
-kill()
-time.sleep(1)
-
-print("B. this client, from the start of Firefox", flush=True)
-start()
-window = wait_window(desktop)
-desktop.activate(window)
-print("class", windows.class_name(window.handle), "dialog", windows.is_dialog(window.handle))
-begin, last = time.perf_counter(), None
-while time.perf_counter() - begin < 5:
-    s = time.perf_counter()
-    try:
-        found = uia.elements(window, desktop._layers(window), False)
-        state = f"{len(found)} elements, page {u.has_page(found)}"
-    except Exception as e:
-        state = f"{type(e).__name__} {e}"
-    if state != last:
-        print(f"  at {ms(begin)}: {state} (read {ms(s)})", flush=True)
-        last = state
-    time.sleep(0.02)
-times = []
-for _ in range(10):
-    s = time.perf_counter()
-    found = desktop.elements()
-    times.append(ms(s))
-print("  later reads", times)
-for e in found:
-    print("   ", e.role, repr(e.name), repr(e.automation_id), e.rect, "value", repr(e.value), "password", e.password, "enabled", e.enabled, "focused", e.focused)
+begin = time.perf_counter()
+found = desktop.elements()
+print("first elements()", ms(begin), len(found), u.has_page(found), flush=True)
 
 
 def act(what, role, name, do, expect):
@@ -161,48 +131,70 @@ def act(what, role, name, do, expect):
         if not element:
             print("  ", what, "NOT FOUND", flush=True)
             return
-        pointer = element.handle.BuildUpdatedCache(uia._click_cache)
-        framework = pointer.GetCachedPropertyValue(u._FRAMEWORK)
-        patterns = [p for p in u.PATTERNS if p in (*u._CLICK_PATTERNS, "Value") and uia._pattern(pointer.GetCachedPattern, p)]
-        found_ms, s = ms(s), time.perf_counter()
         how = do(element)
-        print(f"   {what}: {element.role} framework {framework!r} {patterns} find {found_ms}, {how} in {ms(s)}, heard {heard(expect)} {log}", flush=True)
+        print(f"   {what}: {how} in {ms(s)}, heard {heard(expect)} {log}", flush=True)
     except Exception as e:
         print("  ", what, type(e).__name__, e, log, flush=True)
 
 
-print("C. actions")
-act("button", "button", "Press me", desktop.click, "button")
-act("link", "link", "A link", desktop.click, "link")
-act("checkbox", "checkbox", "Remember", desktop.click, "check true")
-act("page menu item", "menuitem", "Page item", desktop.click, "item")
-act("row", "listitem", "Ben", desktop.click, "row Ben")
+def chain(pointer):
+    names = []
+    while pointer and len(names) < 9:
+        names.append((pointer.CurrentControlType, pointer.CurrentName, pointer.CurrentClassName, pointer.CurrentFrameworkId))
+        pointer = uia._walker.GetParentElement(pointer)
+    return names
+
+
 act("type", "edit", "Name", lambda e: desktop.type_text("abc", e), "input abc")
 act("replace", "edit", "Name", lambda e: desktop.type_text("second", e, True), "input second")
 act("replace rich", "edit", "Message", lambda e: desktop.type_text("new text", e, True), "rich new text")
-act("raw SetValue input", "edit", "Name", lambda e: uia.set_value(e, "raw"), "input raw")
-act("raw SetValue rich", "edit", "Message", lambda e: uia.set_value(e, "raw rich"), "rich raw rich")
-print("   focused", desktop.focused())
-act("password", "edit", "Secret", lambda e: desktop.type_text("x", e), "pin")
-act("combobox", "combobox", "Color", desktop.click, "nothing")
-print("   popups", [(windows.class_name(h), windows.rect(h)) for h in windows.popups(window.handle)])
-try:
-    found = desktop.elements()
-    print("   first with open list", [(e.role, e.name) for e in found[:6]])
-    green = desktop.find(Target(role="listitem", name="Green"))
-    print("   Green", green and desktop.click(green), heard("color Green"), log)
-except Exception as e:
-    print("   combobox", type(e).__name__, e)
-desktop.press("esc")
-act("address bar", "", "Search with Google or enter address", desktop.click, "nothing")
-act("app menu", "button", "Open application menu", desktop.click, "nothing")
-time.sleep(0.5)
-print("   popups", [(windows.class_name(h), windows.rect(h)) for h in windows.popups(window.handle)])
-print("   first", [(e.role, e.name) for e in desktop.elements()[:12]])
-desktop.press("esc")
-time.sleep(0.3)
+for _ in range(2):
+    act("combobox", "combobox", "Color", desktop.click, "nothing")
+    time.sleep(0.4)
+    print("   popups", [(windows.class_name(h), windows.rect(h)) for h in windows.popups(window.handle)])
+    from ctypes import wintypes
+    for e in desktop.elements():
+        if e.role != "listitem" or e.name not in ("Red", "Green"):
+            continue
+        x, y = e.rect.center
+        at = uia._api.ElementFromPoint(wintypes.POINT(x, y))
+        print("   item", e.name, e.rect, "obstacle", repr(desktop._obstacle(x, y)), "is_at", uia.is_at(e, x, y), "root", windows.class_name(windows.root_at(x, y)))
+        print("      at the point:", chain(at))
+        print("      the item:    ", chain(e.handle))
+    act("Green", "listitem", "Green", desktop.click, "color Green")
+    time.sleep(0.5)
+    print("   popups after", [(windows.class_name(h), windows.rect(h)) for h in windows.popups(window.handle)], log)
+    desktop.press("esc")
+    time.sleep(0.4)
+    log.clear()
+    e = desktop.find(Target(role="combobox", name="Color"))
+    print("   value now", e.value)
+    act("combobox by click", "combobox", "Color", desktop._real_click, "nothing")
+    green = desktop.find(Target(role="listitem", name="Red"))
+    if green:
+        x, y = green.rect.center
+        from fastcursor.win import input as user_input
+        user_input.click(x, y, "left", 1)
+        print("   raw click on Red:", heard("color Red"), log)
+    desktop.press("esc")
 act("alert", "button", "Ask", desktop.click, "nothing")
-print("   dialog", [(e.role, e.name, e.dialog, e.submits) for e in desktop.elements() if e.dialog or e.role == "text"][:8], desktop.foreground())
+time.sleep(1)
+front = desktop.foreground()
+print("   front", front, "popups", [windows.class_name(h) for h in windows.popups(front.handle)])
+for e in desktop.elements():
+    if e.rect.top > 84:
+        print("     ", e.role, repr(e.name), e.rect, repr(e.dialog), repr(e.submits), e.focused)
+focus = desktop.focused()
+print("   focused", focus)
+if focus:
+    print("   around it", [(p.CurrentControlType, p.CurrentName, p.CurrentIsDialog if hasattr(p, "CurrentIsDialog") else "?") for p in [focus.handle]], chain(focus.handle))
+act("OK", "button", "OK", desktop.click, "nothing")
+time.sleep(0.5)
+print("   alert gone", not any(e.name == "OK" for e in desktop.elements()))
+desktop.press("ctrl+t")
+time.sleep(1)
+begin = time.perf_counter()
+print("   new tab", len(desktop.elements()), ms(begin), windows.title(window.handle))
 kill()
 sys.stdout.flush()
 os._exit(0)
