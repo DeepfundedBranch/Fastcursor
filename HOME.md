@@ -60,6 +60,8 @@ D:\fastcursor\venv\Scripts\fastcursor.exe doctor
 | Type a command | Ctrl+Shift+Space |
 | Speak a command | Hold F9, speak, release |
 | Control a running command | Hold F9 and say `stop`, `pause` or `continue` |
+| Drag with the mouse | `drag report to archive`, `drag volume to 70%` or `drag map left 200` (pixels) |
+| See the mouse work | Set `visible_mouse = true` in `settings.toml` and restart fastcursor |
 | Stop at once | Ctrl+Alt+End, or Stop in the panel |
 | Pause | Move the mouse, or Pause in the panel. Continue with Resume |
 | Ask for a plan first | Start the command with `think` |
@@ -72,6 +74,11 @@ Examples: `open spotify`, `switch to chrome`, `scroll down 5`, `press ctrl+s`, `
 Voice understands English and 24 other European languages, but the built-in commands are English. The sound stays on your
 PC and is not stored. Only the text goes to Claude, when no built-in command and no route fits. Questions, for example
 before something is deleted, need a click or a key.
+
+Normally fastcursor presses buttons directly, and the pointer stays where it is. With `visible_mouse = true` the pointer
+moves to each target and clicks there, which takes 0.1 to 0.2 seconds longer. Dragging always uses the real pointer. Both
+elements must be visible in the same window. If you move the mouse or press Stop in the middle, the pointer goes back to
+the start before it lets go, so nothing is dropped in a wrong place.
 
 Routes are Markdown files that you can edit in Obsidian. The format is in [docs/ROUTES.md](docs/ROUTES.md).
 

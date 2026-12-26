@@ -149,7 +149,7 @@ $pad.Add_MouseDoubleClick({ Write-Log "double $($_.Button)" })
 
 $volume = Add-Control TrackBar volume '' 10 354 270 40
 $volume.AccessibleName = 'Volume'
-$volume.Maximum = 100
+$volume.Maximum = 200
 $volume.TickStyle = 'None'
 $volume.Add_ValueChanged({ Write-Log "volume $($volume.Value)" })
 

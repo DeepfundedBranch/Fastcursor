@@ -99,6 +99,24 @@ Written while building, without asking. Each one can be changed.
 - The model files have a fixed revision, and no Hugging Face login is read.
 - "open youtube" and a few other names open the website, unless an app has this name.
 
+## The real mouse
+
+- **Direct first.** Pressing a button through UI Automation or DevTools is faster than the mouse and does not depend on
+  what covers the button. So `visible_mouse` is off by default. When it is on, the pointer glides to the target in 80 to
+  200 ms and clicks there. When something covers the target, the direct way is still used.
+- **Dragging always uses the real mouse**, also on pages in Chrome. One way for all programs is easier to trust, and
+  Chrome handles it like a drag by hand. It takes about 0.45 s: programs and browsers need to see the pointer move
+  before they start a drag.
+- **Stop, pause, a moved mouse or closing the app during a drag:** the pointer returns to the start, and only then the
+  button goes up. After Resume the drag starts again.
+- **Only within one window.** For a drag between two programs both must be visible, and the check of what lies under the
+  pointer would have to trust a window that is not in front.
+- **Safety:** what lies under the end of the drag decides about a question. The bin and a "Delete" or "Send" button ask.
+- **Sliders:** the place for a level such as 70 % is calculated from the size of the slider, so it can be off by a few
+  percent.
+- **Recording does not learn a drag.** It keeps only the click at its start. A drag that was typed or spoken can be part
+  of a route.
+
 ## Matching and safety
 
 - A fuzzy match runs directly only when every important word is there, nothing is left over, all values are filled and it

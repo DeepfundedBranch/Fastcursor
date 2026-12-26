@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from fakes import FakeUI
 
+from fastcursor import safety
 from fastcursor.chrome import Chrome, find_chrome
 from fastcursor.config import Settings
 from fastcursor.control import RunControl
@@ -33,8 +34,9 @@ PARCEL, SHELF = Target(automation_id="parcel"), Target(automation_id="shelf")
 
 
 @pytest.fixture
-def rig(desktop, tmp_path):
+def rig(desktop, tmp_path, monkeypatch):
     log = StepLog(tmp_path / "logs")
+    monkeypatch.setattr(safety, "_SHELLS", frozenset())  # the test window belongs to PowerShell
 
     def make(browser=None, visible=False) -> Executor:
         settings = Settings(tmp_path, visible_mouse=visible)
@@ -82,21 +84,27 @@ def test_drag_and_drop(rig, testapp, show):
     show(f"drag and drop: {result.ms}")
 
 
+def volume_of(testapp) -> int:
+    """What the program itself says, from 0 to 200."""
+    return next((int(line.split()[1]) for line in reversed(testapp.lines) if line.startswith("volume ")), -1)
+
+
 @pytest.mark.parametrize("level", [70, 0, 100, 30])
-def test_slider_to_a_level(rig, testapp, show, level):
+def test_slider_to_a_level(rig, desktop, testapp, show, level):
+    volume = testapp.find("slider", "Volume")
+    show(f"{volume.rect}, value {volume.value}, knob at {desktop.uia.knob(volume)}")
     rig().run_step(Step("drag", Target("slider", "Volume"), f"{level}%"))
-    value = lambda: int(testapp.find("slider", "Volume").value or -100)  # noqa: E731
-    until(lambda: abs(value() - level) <= 5, 2)
-    show(f"{level}% became {value()}")
-    assert abs(value() - level) <= 5
+    until(lambda: abs(volume_of(testapp) - 2 * level) <= 10, 2)
+    show(f"{level}% became {volume_of(testapp) / 2}%")
+    assert abs(volume_of(testapp) - 2 * level) <= 10
 
 
 def test_slider_by_pixels(rig, testapp):
     executor = rig()
     executor.run_step(Step("drag", Target("slider", "Volume"), "20%"))
-    before = int(testapp.find("slider", "Volume").value)
+    before = volume_of(testapp)
     executor.run_step(Step("drag", Target("slider", "Volume"), "right 60"))
-    assert until(lambda: 10 < int(testapp.find("slider", "Volume").value) - before < 45, 2)
+    assert until(lambda: 35 < volume_of(testapp) - before < 65, 2), testapp.lines
 
 
 def test_stop_drops_nothing(rig, testapp):
@@ -157,7 +165,7 @@ def test_a_file_into_a_folder(rig, desktop, tmp_path, show):
 
 def test_the_pointer_moves_to_the_button_and_clicks(rig, testapp, show):
     executor = rig(visible=True)
-    sent.click(testapp.window.rect.right - 20, testapp.window.rect.bottom - 20)
+    sent._point_and_send(testapp.window.rect.right - 20, testapp.window.rect.top + 200, [])
     button = testapp.find("button", "Save")
     with Trail() as trail:
         result = executor.run_step(Step("click", Target("button", "Save")))

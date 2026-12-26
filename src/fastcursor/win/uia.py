@@ -655,8 +655,11 @@ class Uia:
         if level is None and knob:
             return knob.center
         if not all(isinstance(n, (int, float)) for n in (low, now, high)) or high <= low:
-            raise ActionFailed(f"{label(slider)} does not tell its level.")
-        now = (now - low) / (high - low)
+            try:
+                low, now, high = 0, float(slider.value), 100  # the sliders of classic programs give a percentage
+            except ValueError:
+                raise ActionFailed(f"{label(slider)} does not tell its level.") from None
+        now = min(1.0, max(0.0, (now - low) / (high - low)))
         return knob_point(slider.rect, now if level is None else level, knob, now)
 
     def scroll(self, direction: str, notches: int, element: Element | None, hwnd: int) -> bool:

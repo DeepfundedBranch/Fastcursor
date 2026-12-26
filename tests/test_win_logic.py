@@ -823,6 +823,21 @@ def test_the_knob_of_a_slider():
     assert uia.knob_point(tall, 0, Rect(10, 200, 30, 216), 0.5) == (20, 308)  # in the middle nothing tells it
 
 
+def test_the_level_of_a_classic_slider(make):
+    reader, _ = make()
+    reader._api.first = None
+
+    def slider(value, low=0, now=0, high=0):
+        numbers = {uia._LEVEL_MIN: low, uia._LEVEL: now, uia._LEVEL_MAX: high}
+        handle = SimpleNamespace(GetCurrentPropertyValue=numbers.get, FindFirstBuildCache=lambda *a: None)
+        return Element("slider", "Volume", value=value, rect=Rect(0, 0, 120, 20), handle=handle)
+
+    assert reader.knob(slider("5", 0, 5, 10)) == (60, 10)  # it tells its range
+    assert reader.knob(slider("50")) == (60, 10) and reader.knob(slider("50"), 1) == (110, 10)
+    with pytest.raises(ActionFailed, match="level"):
+        reader.knob(slider("loud"))
+
+
 def test_the_place_for_the_mouse(pc):
     asked = []
     pc.fake.knob = lambda e, level: asked.append(level) or (40, 20)

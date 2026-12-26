@@ -40,7 +40,7 @@ voice key -> microphone -> Voice -> Router
 | `recording.py` | `draft(events) -> Draft(steps, typed)`; `suggest_params(command, typed)`; `build_route(form, steps) -> Route` |
 | `saving.py` | `RouteSaver(ui, store, desktop)`: `save(steps, name, template, typed, old)`: the form, the checks and the file |
 | `executor.py` | `Executor(desktop, browser, ui, control, settings, log)`: `run(steps, params, source, on_step) -> RunResult`, `run_step(step, element, source, window) -> StepResult`, `check_front() -> WindowInfo \| None`, `ask(question, detail)`, `active() -> Surface` |
-| `safety.py` | `check(step, element, window, url, source) -> str \| None` (question to ask) or raises `Blocked` |
+| `safety.py` | `check(step, element, window, url, source) -> str \| None` (question to ask) or raises `Blocked`; `check_drag(...)` |
 | `guard.py` | `GameGuard(desktop, games, on_found, on_fullscreen)`, `PointerGuard(desktop, control, threshold)` |
 | `steplog.py` | `StepLog(folder)`: `write(source, StepResult)`, `event(name, **data)`, `close()` |
 | `voice.py` | `Voice(recognizer, microphone)`: `listen(held, show) -> str`; `Recognizer(folder)`: `load()`, `text(sound) -> str`; `download(folder)` |
@@ -51,7 +51,7 @@ voice key -> microphone -> Voice -> Router
 | `ui/tk_ui.py` | `TkUI(control, on_command, suggest)` implements `UI`; `show_box()`, `set_recording(on, on_stop)`, `set_listening(on)`, `call(fn)`, `mainloop()`, `close()` |
 | `win/desktop.py` | `WindowsDesktop()` implements `Desktop` |
 | `win/uia.py` | `Uia`: cached reads, patterns |
-| `win/input.py` | SendInput: `click`, `type_unicode`, `press`, `wheel`, pointer baseline |
+| `win/input.py` | SendInput: `click`, `glide`, `drag`, `let_go`, `type_unicode`, `press`, `wheel`, pointer baseline |
 | `win/message_thread.py` | `MessageThread`: hotkeys, tray |
 | `win/settle.py` | `SettleWatcher` |
 | `win/recorder.py` | `Recorder` |
