@@ -106,7 +106,8 @@ Written while building, without asking. Each one can be changed.
   200 ms and clicks there. When something covers the target, the direct way is still used.
 - **Dragging always uses the real mouse**, also on pages in Chrome. One way for all programs is easier to trust, and
   Chrome handles it like a drag by hand. It takes about 0.45 s: programs and browsers need to see the pointer move
-  before they start a drag.
+  before they start a drag. The button goes up only after the program, and for Chrome also the page, has handled the
+  movement. When it does not answer within 2 s, nothing is dropped and the step fails.
 - **Stop, pause, a moved mouse or closing the app during a drag:** the pointer returns to the start, and only then the
   button goes up. After Resume the drag starts again.
 - **Only within one window.** For a drag between two programs both must be visible, and the check of what lies under the

@@ -112,9 +112,13 @@ def glide(x: int, y: int, go_on: Callable[[], bool]) -> bool:
     return _glide(x, y, go_on, short + (long - short) * min(1, way / _LONG_WAY))
 
 
-def drag(start: tuple[int, int], end: tuple[int, int], go_on: Callable[[], bool]) -> bool:
+def drag(start: tuple[int, int], end: tuple[int, int], go_on: Callable[[], bool], catch_up: Callable[[], None]) -> bool:
     """Hold the left button from one point to the other. When go_on() says no, the pointer goes back first and the
-    button goes up there, so that nothing is dropped on the way. Then the answer is False."""
+    button goes up there, so that nothing is dropped on the way. Then the answer is False.
+
+    catch_up() returns when the program has handled the mouse until now. For a slow program, the button could otherwise
+    go up before the drag has begun, or before the target has said that it takes the thing.
+    """
     global _held_from
     for point in (start, end):
         _check_on_screen(*point)
@@ -124,7 +128,11 @@ def drag(start: tuple[int, int], end: tuple[int, int], go_on: Callable[[], bool]
         with _pointer:
             _held_from = start
             _point_and_send(*start, [_mouse(_button("left")[0])])
-        if not _glide(*end, go_on, _DRAG_S, _DRAG_END_S):
+        for seconds in (_DRAG_S, _DRAG_END_S):  # the second time, the pointer stays at the end
+            if not _glide(*end, go_on, seconds):
+                return False
+            catch_up()
+        if not go_on():
             return False
         with _pointer:
             if not _held_from:  # the app closes
@@ -145,11 +153,8 @@ def let_go() -> None:
             _held_from = None
 
 
-def _glide(x: int, y: int, go_on: Callable[[], bool], seconds: float, rest: float = 0.0) -> bool:
-    """`rest`: seconds to stay at the end.
-
-    What the user moves in the meantime is added to the way and not to `_left_at`, so the pointer guard can see it.
-    """
+def _glide(x: int, y: int, go_on: Callable[[], bool], seconds: float) -> bool:
+    """What the user moves in the meantime is added to the way and not to `_left_at`: the pointer guard must see it."""
     global _left_at
     _check_on_screen(x, y)
     begin, came_from = time.perf_counter(), cursor()
@@ -171,7 +176,7 @@ def _glide(x: int, y: int, go_on: Callable[[], bool], seconds: float, rest: floa
             sent.append((planned[-1][0] + aside[0], planned[-1][1] + aside[1]))
             _left_at = tuple(planned)
             _send([_move(*sent[-1])])
-        if passed >= seconds + rest:
+        if passed >= seconds:
             return go_on()
         time.sleep(_GLIDE_STEP_S)
 

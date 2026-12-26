@@ -159,10 +159,12 @@ class FakeDesktop(FakeSurface):
     def click_at(self, x, y, button="left", count=1):
         return self._do("click_at", x, y, button, count)
 
-    def drag(self, start, end, go_on):
+    def drag(self, start, end, go_on, catch_up=None):
         self.on_move()
         if not go_on():
             return False
+        if catch_up:
+            catch_up()
         self._do("drag", start, end)
         return True
 
@@ -223,6 +225,9 @@ class FakeBrowser(FakeSurface):
     def place(self, element, hold=False, level=None):
         x, y = element.rect.center
         return (x if level is None else element.rect.left + level * element.rect.width), y, 800, 600
+
+    def catch_up(self, stop=None):
+        self.log.append(("catch_up",))
 
     def element_at(self, x, y):  # from the screen, see FakeDesktop.page_point()
         x, y = x - 1000, y - 100

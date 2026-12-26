@@ -221,22 +221,44 @@ def said(chrome) -> str:
     return chrome._run(world, "document.getElementById('log').textContent")["value"]
 
 
-@pytest.mark.parametrize("zoom", [1, 1.5])
-def test_drag_on_a_page(rig, chrome, site, show, zoom):
+@pytest.fixture
+def zoom(chrome):
+    """zoom(1.5) makes the page larger, with the keys of the browser."""
+    ratio = lambda: chrome._run(chrome._tab().world, "devicePixelRatio")["value"]  # noqa: E731
+
+    def to(wanted: float) -> None:
+        while (before := ratio()) < wanted:
+            sent.press("ctrl++")
+            assert until(lambda: ratio() > before), f"the zoom stays at {before}"
+        assert ratio() == wanted
+
+    yield to
+    sent.press("ctrl+0")
+    until(lambda: ratio() == 1)
+
+
+@pytest.mark.parametrize("size", [1, 1.5])
+def test_drag_on_a_page(rig, chrome, site, show, zoom, size):
     executor = rig(chrome)
     executor.run_step(Step("navigate", text=f"{site}/drag.html"))
-    if zoom != 1:
-        for _ in range(4):  # 110, 125, 150 %
-            if chrome._run(chrome._tab().world, "devicePixelRatio")["value"] >= zoom:
-                break
-            executor.run_step(Step("key", text="ctrl+=", surface=CHROME))
+    zoom(size)
     executor.run_step(Step("drag", on_page("Card"), onto=on_page("Done list")))
     assert until(lambda: said(chrome) == "dropped card"), said(chrome)
     executor.run_step(Step("drag", on_page("Volume", "slider"), "70%"))
     assert until(lambda: abs(int(said(chrome).removeprefix("volume ")) - 140) <= 6), said(chrome)
     executor.run_step(Step("drag", on_page("Brightness"), "50%"))
     assert until(lambda: abs(int(said(chrome).removeprefix("brightness ")) - 50) <= 4), said(chrome)
-    show(f"at {zoom:.0%} the last level is {said(chrome)}")
+    show(f"at {size:.0%} the last level is {said(chrome)}")
+
+
+def test_drag_on_a_page_that_is_busy(rig, chrome, site):
+    """It answers nothing for longer than the whole movement."""
+    executor = rig(chrome)
+    executor.run_step(Step("navigate", text=f"{site}/drag.html"))
+    busy = "() => { const end = performance.now() + 900; while (performance.now() < end); }"
+    chrome._run(chrome._tab().world, f"document.addEventListener('pointerdown', {busy}, {{once: true}})")
+    executor.run_step(Step("drag", on_page("Card"), onto=on_page("Done list")))
+    assert until(lambda: said(chrome) == "dropped card"), said(chrome)
 
 
 def test_visible_click_on_a_page(rig, chrome, site, show):

@@ -224,10 +224,24 @@ class WindowsDesktop:
     def move_pointer(self, x: int, y: int, go_on: Callable[[], bool]) -> bool:
         return user_input.glide(x, y, go_on)
 
-    def drag(self, start: tuple[int, int], end: tuple[int, int], go_on: Callable[[], bool]) -> bool:
+    def drag(
+        self,
+        start: tuple[int, int],
+        end: tuple[int, int],
+        go_on: Callable[[], bool],
+        catch_up: Callable[[], None] | None = None,
+    ) -> bool:
         for point in (end, start):
             self._check_point(*point)
-        return user_input.drag(start, end, go_on)
+        window = self._front()
+
+        def program_catches_up() -> None:
+            if not windows.catches_up(window.handle):
+                raise ActionFailed(f'The window "{window.title}" does not answer, so nothing was dropped.')
+            if catch_up:
+                catch_up()
+
+        return user_input.drag(start, end, go_on, program_catches_up)
 
     def _problem(self, element: Element, point: tuple[int, int]) -> str:
         """Why a real click at this point would miss the element, else ""."""

@@ -30,13 +30,17 @@ jobs:
         env:
           FASTCURSOR_DATA: D:\speech
       # A notification, such as "Turn on Windows Backup", can come to the front when a test closes its window.
-      - name: No notifications
+      # Some runners also start with an open dialog of Windows about the page file.
+      - name: A quiet screen
         shell: powershell
         run: |
           $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\PushNotifications"
           if (-not (Test-Path $key)) { New-Item $key -Force | Out-Null }
           Set-ItemProperty $key ToastEnabled 0 -Type DWord
           Get-Service "WpnUserService*" | Restart-Service -Force
+          Get-Process SystemPropertiesPerformance -ErrorAction SilentlyContinue | Stop-Process -PassThru
+          Get-CimInstance Win32_PageFileUsage | Format-List Name, AllocatedBaseSize, CurrentUsage
+          Get-CimInstance Win32_OperatingSystem | Format-List TotalVisibleMemorySize, FreePhysicalMemory, FreeVirtualMemory
       - name: Tests
         run: python -m pytest -v -ra --tb=short --durations=15 -o console_output_style=classic
       # PowerShell 5.1, as on a normal PC, and folder names with a space and an apostrophe.

@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from fastcursor.chrome import Chrome, find_chrome
+from fastcursor.chrome import browser as browser_module
 from fastcursor.chrome.keymap import events, for_page
 from fastcursor.chrome.launch import launch
 from fastcursor.errors import ActionFailed, Blocked, Stopped
@@ -308,6 +309,21 @@ def test_no_place_for_the_mouse(page):
         page.place(save)
 
 
+def test_catch_up_waits_for_a_busy_page(page, monkeypatch):
+    start = time.perf_counter()
+    page.catch_up()
+    assert time.perf_counter() - start < 0.4
+    busy = "setTimeout(() => {{ const end = performance.now() + {}; while (performance.now() < end); }})"
+    js(page, busy.format(400))
+    start = time.perf_counter()
+    page.catch_up()
+    assert time.perf_counter() - start > 0.3
+    monkeypatch.setattr(browser_module, "CATCH_UP_S", 0.1)
+    js(page, busy.format(400))
+    with pytest.raises(ActionFailed, match="does not respond"):
+        page.catch_up()
+
+
 # ---- mouse
 
 
@@ -454,7 +470,7 @@ def test_press_edits(page):
 def test_press_leaves_browser_keys_to_the_caller(page):
     for keys in ("ctrl+l", "ctrl+n", "ctrl+shift+n", "ctrl+shift+t", "f11", "f12", "alt+f4", "win+e", "win", "ctrl+p"):
         assert page.press(keys) is None
-    assert for_page("ctrl+b") and for_page("shift+tab") and not for_page("volumeup")
+    assert for_page("ctrl+b") and for_page("shift+tab") and not for_page("ctrl+=") and not for_page("volumeup")
     assert events("ctrl+shift+a")[0]["modifiers"] == 10 and "text" not in events("ctrl+a")[0]
 
 

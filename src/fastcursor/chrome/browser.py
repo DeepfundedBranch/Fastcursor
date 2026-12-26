@@ -26,7 +26,13 @@ from .cdp import CALL_LIMIT_S, Connection, ProtocolError
 NAVIGATE_LIMIT_S = 15.0
 FRAME_LIMIT_S = 0.5
 OPEN_LIMIT_S = 0.5  # a window that the popup blocker stops never comes, and neither does a mailto: page
+CATCH_UP_S = 2.0
 _WORLD = "fastcursor"
+# The timer is for a page that does not draw. It still shows that the page is not busy any more.
+_NEXT_PICTURE = """new Promise(done => {
+    requestAnimationFrame(() => requestAnimationFrame(() => done()));
+    setTimeout(done, 500);
+})"""
 _PAGE_JS = Path(__file__).with_name("page.js").read_text(encoding="utf-8")
 _TABS = [{"type": "page"}]
 _FRAMES = [{"type": "iframe"}]
@@ -566,6 +572,10 @@ class Chrome:
         if "frame" in found:
             return self._focused(self._inner_world(world, found["frame"]))
         return self._element(world, found["row"], found["title"])
+
+    def catch_up(self, stop: Stop = None) -> None:
+        """Chrome gives the movements of the mouse to a page right before the page draws its next picture."""
+        self._run(self._tab().world, _NEXT_PICTURE, CATCH_UP_S, stop, awaitPromise=True)
 
     def element_at(self, x: int, y: int) -> Element | None:
         """Exact when all monitors have the same scaling. Otherwise Chrome's own coordinates have small gaps."""

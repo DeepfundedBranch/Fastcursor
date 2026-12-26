@@ -839,12 +839,25 @@ def test_the_level_of_a_classic_slider(make):
         reader.knob(slider("loud"))
 
 
+def test_waiting_for_a_slow_program(monkeypatch):
+    asked, answers = [], iter([1, 1, 1, 1, 0])
+    monkeypatch.setattr(windows, "SendMessageTimeoutW", lambda *a: asked.append((a[0], a[1], a[5])) or next(answers))
+    assert windows.catches_up(7) and [a[:2] for a in asked] == [(7, 0)] * 3 and all(0 < a[2] <= 2000 for a in asked)
+    assert not windows.catches_up(7) and len(asked) == 5
+
+
 def test_the_place_for_the_mouse(pc):
     asked = []
     pc.fake.knob = lambda e, level: asked.append(level) or (40, 20)
     slider = element("slider")
     assert pc.place(slider) == (50, 20) and asked == []
     assert pc.place(slider, hold=True) == pc.place(slider, level=0.7) == (40, 20) and asked == [None, 0.7]
+    desktop.user_input.drag = lambda start, end, go_on, catch_up: catch_up() or pc.calls.append((start, end)) or True
+    desktop.windows.catches_up, order = lambda h: order.append(h) or len(order) < 2, []
+    assert pc.drag((5, 5), (9, 9), lambda: True, lambda: order.append("page")) and order == [WINDOW.handle, "page"]
+    with pytest.raises(ActionFailed, match="nothing was dropped"):
+        pc.drag((5, 5), (9, 9), lambda: True)
+    assert pc.calls.pop() == ((5, 5), (9, 9))
     pc.top = 5
     with pytest.raises(ActionFailed, match="covers"):
         pc.place(slider, hold=True)

@@ -8,6 +8,7 @@ import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
+from functools import partial
 from typing import NamedTuple
 
 from rapidfuzz import fuzz
@@ -583,7 +584,10 @@ class Executor:
                 return self._desktop.click_at(*pixel, step.button, step.amount)
         match step.action:
             case "drag":
-                done = self._desktop.drag(*self._way(surface, step, element, onto), self._go_on)
+                catch_up = (
+                    partial(self._browser.catch_up, self.control.is_stopped) if surface is self._browser else None
+                )
+                done = self._desktop.drag(*self._way(surface, step, element, onto), self._go_on, catch_up)
                 surface.mark()  # what the drop changes comes after this moment
                 return "send_input" if done else ""
             case "open_app":

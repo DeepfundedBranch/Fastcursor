@@ -93,6 +93,9 @@ class Browser(Surface, Protocol):
         `hold` and `level` as in Desktop.place(). None for a message box of the page, which only click() can answer.
         """
 
+    def catch_up(self, stop: Callable[[], bool] | None = None) -> None:
+        """Wait until the page has handled the real input until now. Raises ActionFailed after 2 seconds."""
+
     def element_at(self, x: int, y: int) -> Element | None:
         """The page element at a physical screen pixel. For recording."""
 
@@ -131,10 +134,17 @@ class Desktop(Surface, Protocol):
     def click_at(self, x: int, y: int, button: str = "left", count: int = 1) -> str:
         """A real click at a pixel of the window in front."""
 
-    def drag(self, start: tuple[int, int], end: tuple[int, int], go_on: Callable[[], bool]) -> bool:
+    def drag(
+        self,
+        start: tuple[int, int],
+        end: tuple[int, int],
+        go_on: Callable[[], bool],
+        catch_up: Callable[[], None] | None = None,
+    ) -> bool:
         """Hold the left button from one pixel to the other, both in the window in front.
 
         When go_on() says no, the pointer returns to the start before the button goes up. Then the answer is False.
+        The button also waits until the program has handled the movement. For a page, `catch_up` is Browser.catch_up().
         """
 
     # Windows and apps

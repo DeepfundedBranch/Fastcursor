@@ -175,7 +175,10 @@ DOWN, UP = (2, 0), (4, 0)
 
 
 def test_drag(win):
-    assert sent.drag((100, 100), (900, 300), yes)
+    waits = []
+    assert sent.drag((100, 100), (900, 300), yes, lambda: waits.append((win.now, win.trail[-1])))
+    (moved, there), (rested, still_there) = waits
+    assert there == still_there == (900, 300) and 0.3 < moved < rested - 0.05
     assert win.events[:2] == [MOVE, DOWN] and win.events[-2:] == [MOVE, UP]
     assert [e for e in win.events if e != MOVE] == [DOWN, UP]
     assert win.trail[0] == (100, 100) and win.trail[-1] == (900, 300) and len(win.trail) > 30
@@ -185,20 +188,20 @@ def test_drag(win):
 
 
 def test_a_stopped_drag_goes_back_before_it_lets_go(win):
-    assert not sent.drag((100, 100), (900, 300), lambda: win.now < 0.2)
+    assert not sent.drag((100, 100), (900, 300), lambda: win.now < 0.2, yes)
     assert win.trail[-1] == (100, 100) and max(win.trail) > (300, 0)
     assert win.events[-2:] == [MOVE, UP]
     win.events.clear()
-    assert not sent.drag((100, 100), (900, 300), lambda: False)  # stopped before it began
+    assert not sent.drag((100, 100), (900, 300), lambda: False, yes)  # stopped before it began
     assert win.events == []
     with pytest.raises(ActionFailed, match="not on any screen"):
-        sent.drag((100, 100), (9000, 300), yes)
+        sent.drag((100, 100), (9000, 300), yes, yes)
     assert win.events == []
 
 
 def test_the_app_that_closes_ends_the_drag(win):
     win.on_sleep = lambda: win.now > 0.2 and sent.let_go()
-    assert not sent.drag((100, 100), (900, 300), yes)
+    assert not sent.drag((100, 100), (900, 300), yes, yes)
     assert [e for e in win.events if e != MOVE] == [DOWN, UP]
     assert win.trail[-1] != (900, 300) or win.events[-1] == MOVE
 
@@ -210,7 +213,20 @@ def test_an_error_during_a_drag_lets_go(win):
         return True
 
     with pytest.raises(RuntimeError):
-        sent.drag((100, 100), (900, 300), broken)
+        sent.drag((100, 100), (900, 300), broken, yes)
+    assert win.events[-1] == UP and win.trail[-1] == (100, 100)
+
+
+def test_a_program_that_does_not_answer_gets_nothing(win):
+    def silent():
+        assert win.events[-1] == MOVE  # the button is still down
+        raise ActionFailed("The window does not answer.")
+
+    with pytest.raises(ActionFailed, match="answer"):
+        sent.drag((100, 100), (900, 300), yes, silent)
+    assert win.events[-1] == UP and win.trail[-1] == (100, 100)
+    stopped = []
+    assert not sent.drag((100, 100), (900, 300), lambda: len(stopped) < 2, lambda: stopped.append(1))
     assert win.events[-1] == UP and win.trail[-1] == (100, 100)
 
 

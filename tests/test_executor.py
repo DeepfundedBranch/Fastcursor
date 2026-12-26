@@ -1092,7 +1092,8 @@ def test_drag_on_a_page_uses_the_same_mouse(make):
     rig = make(page=page, windows=[CHROME_WINDOW])
     rig.step("drag", replace(FILE, surface=CHROME), onto=replace(FOLDER, surface=CHROME))
     rig.step("drag", element=page[2], text="70%")
-    assert rig.actions == [("drag", (1060, 120), (1060, 220)), ("drag", (1300, 120), (1340, 120))]
+    assert rig.desktop.log == [("drag", (1060, 120), (1060, 220)), ("drag", (1300, 120), (1340, 120))]
+    assert rig.browser.log.count(("catch_up",)) == 2  # the button waits for the page
 
 
 @pytest.mark.parametrize(
