@@ -531,7 +531,9 @@ def test_a_drawing_in_paint(tmp_path, play, picture):
         assert "draw and click" in p.on_tk(lambda: p.ui._dialog._question._question)
         time.sleep(0.4)
         sent.press("y")
+        p.fill_form()
         result = p.end(60)
+        wait_until(lambda: p.desktop.foreground() and p.desktop.foreground().app == "mspaint.exe", "Paint in front")
         after = Image.open(io.BytesIO(p.desktop.screenshot()))
         picture("paint", after)
         assert (result.outcome, result.error) == ("done", "")
@@ -542,6 +544,13 @@ def test_a_drawing_in_paint(tmp_path, play, picture):
         for shape in house[1].replace("draw", "line").splitlines()[:3]:
             way = [(x * after.width, y * after.height) for x, y in stroke(shape)]
             assert all(min(math.dist(point, c) for c in changed) < 4 for point in way), shape
+
+        # The saved drawing needs neither Claude nor a question.
+        wait_until(lambda: p.app.store.routes, "the saved route")
+        calls = len(p.app.backend.calls)
+        result = p.done("draw a house")
+        assert [r.step.action for r in result.results] == ["draw"] * 3
+        assert len(p.app.backend.calls) == calls
 
     play(make_app(tmp_path, house), story)
 

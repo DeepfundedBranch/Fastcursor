@@ -202,8 +202,8 @@ def parse(reply: str, elements: Sequence[Element], picture: Picture | None = Non
     """Turn a reply into steps. Raises BadReply when a line is not in the grammar.
 
     Reading stops at the sixth action, and at the first number or point after a step that brought up another screen.
-    With a `picture`, the screenshot that the reply answers, it can be more. After a click or a stroke on it nobody knows
-    what the screen shows, so the numbers and `done` do not count any more.
+    With a `picture`, the screenshot that the reply answers, it can be more. After a click or a stroke on it nobody
+    knows what the screen shows, so the numbers and `done` do not count any more.
     """
     decision, moved, scrolled = Decision(), False, False
     for raw in reply.splitlines():

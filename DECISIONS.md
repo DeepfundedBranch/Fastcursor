@@ -18,9 +18,8 @@ Written while building, without asking. Each one can be changed.
   only for its owner with the owner's own login. Do not distribute it with this login method.
 - **Thinking cannot be turned off** on Haiku 5.5, Sonnet 5.6 or Opus 5.6 (Claude Code model documentation).
   fastcursor uses the lowest effort level instead.
-- **Claude gets no tools at all in the SDK.** It answers with a few short lines (at most 5 actions, or 20 when it has a
-  picture) such as `click 12`, and the app parses
-  them into its own click, type, scroll and key actions. This is stricter than an allow list, because no shell or file
+- **Claude gets no tools at all in the SDK.** It answers with a few short lines such as `click 12` (at most 5 actions, or
+  20 when it has a picture), and the app parses them into its own click, type, scroll, key and draw actions. This is stricter than an allow list, because no shell or file
   tool exists in that session, and it saves one model call per batch, because no tool result has to be sent back.
 - **Three more verbs**: open an app, go to a web address, switch window. They are the app's own built-in actions and are
   much faster than letting Claude click through the Start menu. The same safety rules apply.
