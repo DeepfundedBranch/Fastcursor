@@ -15,7 +15,7 @@ from .window import ACCENT, BACKGROUND, RED, TEXT, Fonts, Window, fit
 SHOW_MS = 9000  # and the time to read the texts
 LOOK_MS = 200
 PAD, EDGE, GAP = 8, 5, 8  # pixels at 100 % scaling: around what is shown, the line, and to its text
-MIN_SIZE = 28  # of what is circled
+MIN_SIZE, CORNER = 28, 40  # of what is circled, and the largest round corner
 TEXT_WIDTH = 360
 NOTE_TOP = 64  # below the sign for listening
 YELLOW = "#ffe100"
@@ -136,18 +136,22 @@ class Marks:
         )
 
     def _circle(self, rect: Rect) -> Rect:
-        """Draws it around the area. Around something long, an ellipse would be far too large: it gets round ends."""
-        _, scale = self._monitor(rect)
+        """Draws it around the area. An ellipse does not fit around long or large things: they get round corners."""
+        work, scale = self._monitor(rect)
         x, y = rect.center
         wide, high = (max(size, MIN_SIZE * scale) for size in (rect.width, rect.height))
-        flat = max(wide, high) > 3 * min(wide, high)
-        grow = 1 if flat else 2**0.5  # an ellipse through the corners
-        a, b = (size * grow / 2 + PAD * scale for size in (wide, high))
+        a, b = (size / 2**0.5 + PAD * scale for size in (wide, high))  # an ellipse through the corners
+        fits = work.contains(int(x - a), int(y - b)) and work.contains(int(x + a), int(y + b))
+        flat = max(wide, high) > 3 * min(wide, high) or not fits
+        if flat:
+            a, b = (size / 2 + PAD * scale for size in (wide, high))
         canvas = self._lines.canvas
         for colour, width in ((TEXT, EDGE + 4), (RED, EDGE)):  # the white line shows it on a red ground too
             options = {"outline": colour, "width": round(width * scale)}
             if flat:
-                canvas.create_polygon(*_round_ends(x, y, a, b), fill="", smooth=True, **options)
+                canvas.create_polygon(
+                    *_round_corners(x, y, a, b, min(a, b, CORNER * scale)), fill="", smooth=True, **options
+                )
             else:
                 canvas.create_oval(x - a, y - b, x + a, y + b, **options)
         edge = (EDGE + 4) * scale / 2
@@ -203,9 +207,8 @@ def _front() -> tuple[int, Rect | None]:
     return handle, win_style.rect(handle)
 
 
-def _round_ends(x: float, y: float, a: float, b: float) -> list[float]:
+def _round_corners(x: float, y: float, a: float, b: float, r: float) -> list[float]:
     """The corners of a smooth polygon. Two equal ones make a real corner, so each side has its own two points."""
-    r = min(a, b)
     corners = [
         (x - a + r, y - b), (x + a - r, y - b), (x + a, y - b), (x + a, y - b + r),
         (x + a, y + b - r), (x + a, y + b), (x + a - r, y + b), (x - a + r, y + b),

@@ -5,7 +5,8 @@ from __future__ import annotations
 import ctypes
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from ctypes import POINTER, byref, c_int, c_uint32, c_void_p, c_wchar_p
 
 from ..model import Rect, WindowInfo
@@ -56,10 +57,13 @@ GetDlgItem = _declare(_user32, "GetDlgItem", HANDLE, HANDLE, c_int)
 SendMessageTimeoutW = _declare(
     _user32, "SendMessageTimeoutW", LRESULT, HANDLE, UINT, WPARAM, LPARAM, UINT, UINT, POINTER(ULONG_PTR)
 )
+SetWindowDisplayAffinity = _declare(_user32, "SetWindowDisplayAffinity", BOOL, HANDLE, DWORD)
 SetWindowPos = _declare(_user32, "SetWindowPos", BOOL, HANDLE, HANDLE, c_int, c_int, c_int, c_int, UINT)
 OpenInputDesktop = _declare(_user32, "OpenInputDesktop", HANDLE, DWORD, BOOL, DWORD)
 CloseDesktop = _declare(_user32, "CloseDesktop", BOOL, HANDLE)
 DwmGetWindowAttribute = _declare(_dwmapi, "DwmGetWindowAttribute", LONG, HANDLE, DWORD, c_void_p, DWORD)
+
+DwmFlush = _declare(_dwmapi, "DwmFlush", LONG)
 
 GWL_STYLE, GWL_EXSTYLE = -16, -20
 WS_CAPTION = 0x00C00000
@@ -71,6 +75,7 @@ GA_ROOT, GA_ROOTOWNER = 2, 3
 DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_CLOAKED = 9, 14
 SW_RESTORE = 9
 SWP_NOSIZE, SWP_NOZORDER, SWP_NOACTIVATE, SWP_ASYNCWINDOWPOS = 0x1, 0x4, 0x10, 0x4000
+WDA_NONE, WDA_EXCLUDEFROMCAPTURE = 0x0, 0x11
 MARGIN = 12  # pixels between our own window and the edge of the monitor
 WM_NULL, WM_CLOSE, WM_SYSCOMMAND, BM_CLICK = 0x0000, 0x0010, 0x0112, 0x00F5
 CATCH_UP_S = 2.0
@@ -335,6 +340,21 @@ def activate(hwnd: int, limit_s: float = 0.5) -> bool:
         if _until(lambda: GetForegroundWindow() == hwnd and not IsIconic(hwnd), 0.1):
             return True
     return False
+
+
+@contextmanager
+def out_of_pictures() -> Iterator[None]:
+    """Our own windows are on top, but the pictures for Claude show what is below them. The user goes on seeing them."""
+    own = [hwnd for hwnd in _top_level() if is_ours(hwnd) and IsWindowVisible(hwnd)]
+    try:
+        for hwnd in own:
+            SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)
+        if own:
+            DwmFlush()  # it counts from the next picture on that Windows puts together
+        yield
+    finally:
+        for hwnd in own:
+            SetWindowDisplayAffinity(hwnd, WDA_NONE)
 
 
 def move_away(hwnd: int, x: int, y: int) -> None:

@@ -146,11 +146,13 @@ class WindowsDesktop:
         return self.uia.in_dialog(element, window, windows.is_dialog(window.handle)) if element and window else element
 
     def screenshot(self, max_side: int = PICTURE_SIDE) -> bytes:
-        return screen.screenshot(self._front().rect, max_side)
+        with windows.out_of_pictures():
+            return screen.screenshot(self._front().rect, max_side)
 
     def screen_pictures(self, max_side: int = PICTURE_SIDE) -> list[bytes]:
         monitors = sorted(screen.monitors(), key=lambda m: not m.primary)
-        return [screen.screenshot(m.rect, max_side) for m in monitors]
+        with windows.out_of_pictures():
+            return [screen.screenshot(m.rect, max_side) for m in monitors]
 
     def _element_at(self, x: int, y: int) -> Element | None:
         window = windows.owner_at(x, y)

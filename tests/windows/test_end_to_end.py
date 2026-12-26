@@ -489,7 +489,8 @@ def test_marks_on_notepad(tmp_path, play, picture):
         assert before == (255, 255, 255) and red > 240 and green > 230 and blue < 200, (red, green, blue)
         picture("marks", ImageGrab.grab(include_layered_windows=True))
         # The marks are no part of what Claude sees of the program.
-        assert colour(x, y) != before and p.desktop.screenshot() == without
+        assert p.desktop.screenshot() == without
+        assert colour(x, y) != before
 
         # They are on top, and the mouse does not see them.
         assert winapi.GetForegroundWindow() == front.handle
@@ -512,8 +513,8 @@ def test_marks_on_notepad(tmp_path, play, picture):
 def test_a_drawing_in_paint(tmp_path, play, picture):
     house = [
         "look",
-        "draw 40 85, 40 60, 60 60, 60 85, 40 85\ndraw 38 60, 50 45, 62 60\n"
-        "curve 70 50, 73 45, 70 40, 67 45, 70 50\nlook",
+        "draw 15 75, 15 50, 40 50, 40 75, 15 75\ndraw 12 50, 27 32, 43 50\n"
+        "curve 50 30, 54 36, 50 42, 46 36, 50 30\nlook",
         "done Drawn.",
     ]
 
