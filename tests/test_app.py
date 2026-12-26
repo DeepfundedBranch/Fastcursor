@@ -513,7 +513,7 @@ def test_hands_free_can_be_turned_off_and_on(free):
 
 def test_without_a_microphone_only_hands_free_tells(free):
     free.ears.problem("No device.")
-    assert free.ui.notes == ["Hands-free waits for a microphone. No device."]
+    assert free.ui.notes == ["Hands-free does not work now. No device. It will try again."]
     free.settings.hands_free = False
     free.ears.problem("No device.")
     assert len(free.ui.notes) == 1

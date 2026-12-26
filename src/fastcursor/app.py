@@ -297,7 +297,7 @@ class App:
 
     def _no_microphone(self, problem: str) -> None:
         if self.settings.hands_free:  # otherwise the user only wanted to type
-            self.ui.notify(f"Hands-free waits for a microphone. {problem}")
+            self.ui.notify(f"Hands-free does not work now. {problem} It will try again.")
 
     def listen(self) -> None:
         """The voice key went down. The thread of the hotkeys must stay free for Stop."""

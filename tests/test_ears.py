@@ -243,6 +243,17 @@ def test_without_a_microphone(rig, monkeypatch):
     assert "does not work any more" in rig.problems[1]
 
 
+def test_an_unexpected_error_does_not_end_it(rig, monkeypatch):
+    monkeypatch.setattr(ears, "RETRY_S", 0.02)
+    words, rig.ears._words = rig.ears._words, lambda sound: 1 / 0
+    start(rig).hear(say("Computer,", "open", "Notepad."), silence(1))
+    wait_for(lambda: rig.opened == 2 and rig.ears.open)
+    assert rig.problems == ["ZeroDivisionError: division by zero"]
+    rig.ears._words = words
+    rig.hear(silence(1), say("Computer,", "open", "Notepad."), silence(1))
+    assert rig.commands == [("open Notepad.", True)]
+
+
 def test_off_means_off(rig):
     start(rig)
     rig.ears.always = False

@@ -69,7 +69,7 @@ class Speaker:
                 while not voice.WaitUntilDone(_LOOK_MS):
                     if turn != self._turn:
                         voice.Speak("", _ASYNC | _PURGE)
-            except OSError as e:  # COMError too: no sound device, or it was unplugged
+            except Exception as e:  # mostly COMError: no sound device. Without this thread, until() would never end.
                 log.warning("The text cannot be read aloud: %s", e)
                 voice = None
             finally:

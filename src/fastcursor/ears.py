@@ -6,6 +6,7 @@ Everything stays in RAM on this computer. Words without the wake word are forgot
 
 from __future__ import annotations
 
+import logging
 import queue
 import re
 import threading
@@ -31,6 +32,8 @@ MAX_S = 30.0  # for one command
 RETRY_S = 30.0  # without a microphone. Looking for a new one is not free.
 ROOM_S = 5.0  # the noise of the room is the quietest tenth of this time
 LOUDER, QUIETEST = 2.8, 0.002  # speech is this many times louder than the room, and at least this loud (of 1.0)
+
+log = logging.getLogger(__name__)
 
 FILLERS = {"hey", "hi", "hello", "ok", "okay", "so", "and", "oh", "uh", "um", "well", "please", "now"}
 _WORD = re.compile(r"[\w'-]+")
@@ -189,11 +192,13 @@ class Ears:
                 with self._stream(self._received) as line:
                     self._line, told = line, ""
                     self._listen(line)
-            except FastcursorError as e:
+            except Exception as e:  # any error: someone without a keyboard cannot start the app again
+                known = isinstance(e, FastcursorError)
+                log.warning("The ears stopped: %s", e, exc_info=not known)
                 self._line = None
                 self.disarm()
-                if str(e) != told:  # once, not twice a minute
-                    told = str(e)
+                if (text := str(e) if known else f"{type(e).__name__}: {e}") != told:  # once, not twice a minute
+                    told = text
                     self._problem(told)
                 self._change.clear()
                 self._change.wait(RETRY_S)

@@ -476,6 +476,7 @@ def test_without_hands(tmp_path, play, picture):
         wait_until(lambda: any(e.name == "Don't Save" for e in p.desktop.elements()), "the question of Notepad")
         room.say("computer, click don't save")
         wait_until(lambda: p.front_is(p.ui._dialog), "the question of the app")
+        time.sleep(0.5)  # it is drawn
         picture("question", ImageGrab.grab())
         room.say("yes")  # a voice in the room
         room.say("computer, no")
@@ -492,7 +493,7 @@ def test_a_spoken_command_opens_notepad(tmp_path, play):
 
     def story(p: Player) -> None:
         known = pids("notepad.exe")
-        p.app.voice.recognizer.text(np.zeros(RATE, np.float32))  # the model is loaded
+        p.app.voice.recognizer.words(np.zeros(RATE, np.float32))  # the model is loaded
         wait_until(lambda: p.app.ears.open, "the microphone")
         held = [sent.VK[name] for name in HOTKEY.split("+")]
         sent._send([sent._key(code) for code in held])

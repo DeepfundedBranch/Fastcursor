@@ -100,6 +100,7 @@ class Heard:
             self._words, None, WakeWord("computer"), pause,
             heard=lambda text, sure, _: self.commands.append((text, sure)), sign=lambda on: None, problem=print,
         )  # fmt: skip
+        self.ears.close()  # no thread of its own
         self.room = Room()
 
     def _words(self, sound):
@@ -173,7 +174,7 @@ def test_short_answers(recognizer, show, word):
 
 def test_an_empty_room_costs_nothing(recognizer):
     heard = Heard(recognizer)
-    assert heard.hear(quiet(20, 0.003)) == [] and heard.checks <= 1
+    assert heard.hear(quiet(20, 0.003)) == [] and heard.checks <= 2  # at first it does not know the noise
 
 
 # The voice of Windows
