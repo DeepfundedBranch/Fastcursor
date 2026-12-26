@@ -229,6 +229,20 @@ def popups(front: int) -> list[int]:
     return found
 
 
+def page(root: int) -> Rect | None:
+    """The part of a Chrome window that shows the page."""
+    return next(iter(pages(root)), None)
+
+
+def pages(root: int) -> list[Rect]:
+    """More than one when the developer tools are open in the same window."""
+    child, found = None, []
+    while child := FindWindowExW(root, child, "Chrome_RenderWidgetHostHWND", None):
+        if IsWindowVisible(child) and (area := rect(child)):
+            found.append(area)
+    return found
+
+
 def root_at(x: int, y: int) -> int:
     """The top-level window under a screen pixel, 0 when there is none."""
     hwnd = WindowFromPoint(POINT(x, y))

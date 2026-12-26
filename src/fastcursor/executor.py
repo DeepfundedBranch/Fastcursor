@@ -29,7 +29,19 @@ from .errors import (
 from .guard import PointerGuard
 from .interfaces import UI, Browser, Desktop, Surface
 from .keys import normal
-from .model import CHROME, DIRECTIONS, AppEntry, Element, RunResult, Step, StepResult, Target, WindowInfo
+from .model import (
+    CHROME,
+    DIRECTIONS,
+    AppEntry,
+    Element,
+    RunResult,
+    Step,
+    StepResult,
+    Target,
+    WindowInfo,
+    drag_level,
+    drag_way,
+)
 from .steplog import StepLog, scrub
 
 LONG_LIMIT_MS = 10_000  # wait_for, and a program that starts
@@ -95,14 +107,19 @@ class Executor:
             self._in_session = False
 
     def run_step(
-        self, step: Step, element: Element | None = None, source: str = "route", window: WindowInfo | None = None
+        self,
+        step: Step,
+        element: Element | None = None,
+        source: str = "route",
+        window: WindowInfo | None = None,
+        onto: Element | None = None,
     ) -> StepResult:
         """Run one step. Raises a FastcursorError when it fails.
 
         `window` is the window that the step was decided for. A step without a target fails when another one is in
-        front.
+        front. `onto` is the element to drop on, for a drag.
         """
-        result, error = self._attempt(step, element, source, window)
+        result, error = self._attempt(step, element, source, window, onto)
         self._log.write(source, result)
         if error:
             raise error
@@ -141,7 +158,12 @@ class Executor:
     # One step
 
     def _attempt(
-        self, step: Step, element: Element | None, source: str, window: WindowInfo | None = None
+        self,
+        step: Step,
+        element: Element | None,
+        source: str,
+        window: WindowInfo | None = None,
+        onto: Element | None = None,
     ) -> tuple[StepResult, FastcursorError | None]:
         if element and not step.target:
             step = replace(step, target=locate.target_for(element))
@@ -150,7 +172,7 @@ class Executor:
         try:
             with self.session():
                 for part in _parts(step, element):
-                    result.method = self._perform(part, element, source, window, result.ms)
+                    result.method = self._perform(part, element, onto, source, window, result.ms)
                     window = self._window  # the rest of a text belongs to the same window
             result.ok = True
         except FastcursorError as e:
@@ -163,7 +185,13 @@ class Executor:
         return result, error
 
     def _perform(
-        self, step: Step, element: Element | None, source: str, window: WindowInfo | None, ms: dict[str, float]
+        self,
+        step: Step,
+        element: Element | None,
+        onto: Element | None,
+        source: str,
+        window: WindowInfo | None,
+        ms: dict[str, float],
     ) -> str:
         with _timed(ms, "guard"):
             paused = bool(self.control.checkpoint())
@@ -177,21 +205,26 @@ class Executor:
                 self._check_window(front)
         with _timed(ms, "find"):
             surface = self._surface(step, front)
-            element = self._find(surface, step, element)
+            element = self._find(surface, step, step.target, element)
+            if step.onto:
+                onto = self._find(surface, step, step.onto, onto)
         with _timed(ms, "confirm"):
             if step.target or (surface is self._browser and not self._is_browser(front)):
                 front = self._desktop.foreground()  # finding the element can have changed it
-            question = self._question(surface, step, element, source, front)
+            question = self._question(surface, step, element, onto, source, front)
             if question:
                 self.ask(question, step.text if step.action == "type" else "")
-            again = bool(question)
-            # A question, a pause and also the check after them take time. The last thing before the action is this look
-            # at Stop and Pause.
-            while self.control.checkpoint() or again:
-                element, again = self._recheck(surface, step, element, front, source, question), False
-        with _timed(ms, "act"):
-            surface.mark()
-            method = self._act(surface, step, element)
+        method, again = "", bool(question)
+        while not method:  # it is "" when the user stopped the mouse on its way
+            with _timed(ms, "confirm"):
+                # A question, a pause and also the check after them take time. The last thing before the action is this
+                # look at Stop and Pause.
+                while self.control.checkpoint() or again:
+                    element, onto = self._recheck(surface, step, element, onto, front, source, question)
+                    again = False
+            with _timed(ms, "act"):
+                surface.mark()
+                method, again = self._act(surface, step, element, onto), True
         if step.action != "wait_for" and not (step.action == "key" and normal(step.text) in safety.MEDIA_KEYS):
             with _timed(ms, "settle"):
                 self._settle(surface)
@@ -253,11 +286,20 @@ class Executor:
     # Questions
 
     def _question(
-        self, surface: Surface, step: Step, element: Element | None, source: str, window: WindowInfo | None
+        self,
+        surface: Surface,
+        step: Step,
+        element: Element | None,
+        onto: Element | None,
+        source: str,
+        window: WindowInfo | None,
     ) -> str | None:
         url = ""
-        if step.action in ("click", "type", "key") and (surface is self._browser or self._is_browser(window)):
+        if step.action in ("click", "drag", "type", "key") and (surface is self._browser or self._is_browser(window)):
             url = self._browser.url()
+        if step.action == "drag":
+            under = self._under_pixel(surface, *self._way(surface, step, element, onto)[1])
+            return safety.check_drag(step, element, [onto, *under] if onto else under, window, url, source)
         questions = (safety.check(step, e, window, url, source) for e in self._hits(surface, step, element, window))
         return next(filter(None, questions), None)
 
@@ -290,6 +332,12 @@ class Executor:
         y = int(window.rect.top + target.point[1] * window.rect.height)
         return [e for e in elements if e.rect is None or e.rect.contains(x, y)]
 
+    def _under_pixel(self, surface: Surface, x: int, y: int) -> list[Element]:
+        if surface is self._browser:
+            found = self._browser.element_at(x, y)
+            return [found] if found else []
+        return [e for e in self._answer(surface.elements) if e.rect and e.rect.contains(x, y)]
+
     def ask(self, question: str, detail: str = "") -> None:
         """Raises Declined when the user says No. The mouse is free to answer."""
         with self._pointer.suspended():
@@ -304,14 +352,15 @@ class Executor:
         surface: Surface,
         step: Step,
         element: Element | None,
+        onto: Element | None,
         window: WindowInfo | None,
         source: str,
         question: str | None,
-    ) -> Element | None:
+    ) -> tuple[Element | None, Element | None]:
         """After a question or a pause: go on only with the same window, the same element and the same question."""
         self._guard()
         if step.action in NO_WINDOW:
-            return element
+            return element, onto
         if window:
             self._activate(window)
         front = self._desktop.foreground()
@@ -321,9 +370,11 @@ class Executor:
             element = self._focused(surface, step)
         elif element:
             element = self._answer(lambda: _refresh(surface, element, step.target))
-        if self._question(surface, step, element, source, front) != question:
+        if onto:
+            onto = self._answer(lambda: _refresh(surface, onto, step.onto))
+        if self._question(surface, step, element, onto, source, front) != question:
             raise ActionFailed("The screen changed in the meantime.")
-        return element
+        return element, onto
 
     # Finding
 
@@ -364,12 +415,11 @@ class Executor:
             found = self._until(surface.focused, FOCUS_MS)
         return found
 
-    def _find(self, surface: Surface, step: Step, element: Element | None) -> Element | None:
+    def _find(self, surface: Surface, step: Step, target: Target | None, element: Element | None) -> Element | None:
         """The element to act on, once it is there and enabled. None when the step needs none."""
-        target = step.target
         if step.action == "key" or (step.action == "type" and not target):
             return self._focused(surface, step)
-        if step.action in ("click", "wait_for") and not target:
+        if step.action in ("click", "drag", "wait_for") and not target:
             raise ActionFailed(f"{step.action} needs a target.")
         if not target or step.action in NO_WINDOW or step.action == "window":
             return None
@@ -460,8 +510,82 @@ class Executor:
 
     # Actions
 
-    def _act(self, surface: Surface, step: Step, element: Element | None) -> str:
+    def _go_on(self) -> bool:
+        return not (self.control.stopped or self.control.paused)
+
+    def _pixel(self, surface: Surface, element: Element, **options) -> tuple[int, int] | None:
+        """Where real input hits the element on the screen. None when the mouse is no use there."""
+        if surface is not self._browser:
+            return self._desktop.place(element, **options)
+        place = self._browser.place(element, **options)
+        return self._desktop.page_point(*place) if place else None
+
+    def _way(
+        self, surface: Surface, step: Step, element: Element, onto: Element | None
+    ) -> tuple[tuple[int, int], tuple[int, int]]:
+        """From where to where a drag goes."""
+        level = None if onto else drag_level(step.text)
+        if level is not None and element.role != "slider":
+            raise ActionFailed(f"{step.target.describe()} is not a slider.")
+        end = self._pixel(surface, onto) if onto else None  # a page can scroll to show it
+        start = self._pixel(surface, element, hold=True)
+        if level is not None:
+            end = self._pixel(surface, element, level=level)
+        elif onto and end != self._pixel(surface, onto):
+            raise ActionFailed("The two elements are not on the screen at the same time.")
+        elif start and not onto:
+            x, y = drag_way(step.text)
+            end = start[0] + x, start[1] + y
+        if not start or not end:
+            raise ActionFailed("This cannot be dragged.")
+        return start, end
+
+    def _show_mouse(
+        self, surface: Surface, step: Step, element: Element | None, onto: Element | None
+    ) -> tuple[int, int] | None:
+        """For the setting visible_mouse: move the pointer to the target.
+
+        The result is the pixel to click at. None when only the direct way can work: something covers the element, or it
+        has moved.
+        """
+
+        def look() -> tuple[int, int] | None:
+            if step.action == "drag":
+                return self._way(surface, step, element, onto)[0]
+            if element:
+                return self._pixel(surface, element)
+            return self._point_pixel(surface, step.target) if step.action == "click" else None
+
+        try:
+            pixel = look()
+            if pixel and self._desktop.move_pointer(*pixel, self._go_on) and look() == pixel:
+                return pixel
+        except ActionFailed:
+            pass
+        return None
+
+    def _point_pixel(self, surface: Surface, target: Target) -> tuple[int, int] | None:
+        front = self._desktop.foreground()
+        if surface is self._browser or not front or not front.rect:
+            return None
+        return int(front.rect.left + target.point[0] * front.rect.width), int(
+            front.rect.top + target.point[1] * front.rect.height
+        )
+
+    def _act(self, surface: Surface, step: Step, element: Element | None, onto: Element | None) -> str:
+        """The name of the method. "" when the user stopped or paused before anything happened."""
+        if self._settings.visible_mouse and step.action in ("click", "drag", "type", "scroll"):
+            pixel = self._show_mouse(surface, step, element, onto)
+            if not self._go_on():
+                return ""
+            surface.mark()
+            if pixel and step.action == "click":
+                return self._desktop.click_at(*pixel, step.button, step.amount)
         match step.action:
+            case "drag":
+                done = self._desktop.drag(*self._way(surface, step, element, onto), self._go_on)
+                surface.mark()  # what the drop changes comes after this moment
+                return "send_input" if done else ""
             case "open_app":
                 return self._open_app(step.text)
             case "switch_window":
@@ -547,6 +671,10 @@ def _validate(step: Step) -> None:
                 normal(step.text)
             except ValueError as e:
                 raise ActionFailed(str(e)) from None
+        case "drag" if _is_point(step.target) or _is_point(step.onto):
+            raise ActionFailed("Only elements can be dragged.")
+        case "drag" if not step.onto and drag_level(step.text) is None and not drag_way(step.text):
+            raise ActionFailed(f"{step.text!r} is not a place to drag to.")
         case "scroll" if step.text not in DIRECTIONS:
             raise ActionFailed(f"{step.text!r} is not a direction.")
         case "window" if step.text not in WINDOW_COMMANDS:

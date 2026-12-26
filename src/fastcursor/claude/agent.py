@@ -202,7 +202,7 @@ class _Conversation:
                 if step.action == "navigate":
                     self._check_site(step.text)
                 self.agent.browser.loading()  # from the first call on, Chrome reports what the page asks for
-                self.results.append(self.executor.run_step(step, action.element, "claude", self.window))
+                self.results.append(self.executor.run_step(step, action.element, "claude", self.window, action.onto))
             except (Stopped, Declined, Blocked):
                 raise
             except FastcursorError as e:

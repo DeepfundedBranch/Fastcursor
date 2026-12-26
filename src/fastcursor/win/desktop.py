@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -53,14 +54,12 @@ class WindowsDesktop:
         if self._closed:
             return
         self._closed = True
-        try:
-            self._recorder.stop()
-        finally:
-            try:
-                self._settle.end()
-            finally:
-                self._thread.stop()
-                self._pool.shutdown(wait=False, cancel_futures=True)
+        with contextlib.ExitStack() as last_first:  # every part ends, also when another one fails
+            last_first.callback(self._pool.shutdown, wait=False, cancel_futures=True)
+            last_first.callback(self._thread.stop)
+            last_first.callback(self._settle.end)
+            last_first.callback(user_input.let_go)
+            last_first.callback(self._recorder.stop)
 
     def begin_command(self) -> None:
         # The form that saves a route can still be open and in front. Keys and text must not go into it.
@@ -189,20 +188,46 @@ class WindowsDesktop:
 
     def click_point(self, point: tuple[float, float], button: str = "left", count: int = 1) -> str:
         area = self._front().rect
-        x, y = int(area.left + point[0] * area.width), int(area.top + point[1] * area.height)
+        return self.click_at(
+            int(area.left + point[0] * area.width), int(area.top + point[1] * area.height), button, count
+        )
+
+    def click_at(self, x: int, y: int, button: str = "left", count: int = 1) -> str:
         self._check_point(x, y)
         user_input.click(x, y, button, count)
         return "send_input"
 
     def _real_click(self, element: Element, button: str = "left", count: int = 1) -> str:
+        user_input.click(*self.place(element), button, count)
+        return "send_input"
+
+    def place(self, element: Element, hold: bool = False, level: float | None = None) -> tuple[int, int]:
         fresh = self._fresh(element)
+        if fresh.role == "slider" and (hold or level is not None):
+            point = self.uia.knob(fresh, level)
+            self._check_point(*point)
+            return point
         point = fresh.rect.center
         if self._problem(fresh, point):  # only another part of it can be clicked
             point = self.uia.clickable_point(fresh)
             if problem := self._problem(fresh, point):
                 raise ActionFailed(problem)
-        user_input.click(*point, button, count)
-        return "send_input"
+        return point
+
+    def page_point(self, x: float, y: float, width: float, height: float) -> tuple[int, int]:
+        for area in windows.pages(self._front().handle):
+            across, down = area.width / width, area.height / height
+            if abs(across - down) < 0.02 * across:  # else it is the area of the developer tools
+                return round(area.left + x * across), round(area.top + y * down)
+        raise ActionFailed("Windows does not tell where the page is on the screen.")
+
+    def move_pointer(self, x: int, y: int, go_on: Callable[[], bool]) -> bool:
+        return user_input.glide(x, y, go_on)
+
+    def drag(self, start: tuple[int, int], end: tuple[int, int], go_on: Callable[[], bool]) -> bool:
+        for point in (end, start):
+            self._check_point(*point)
+        return user_input.drag(start, end, go_on)
 
     def _problem(self, element: Element, point: tuple[int, int]) -> str:
         """Why a real click at this point would miss the element, else ""."""

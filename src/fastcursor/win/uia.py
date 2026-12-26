@@ -62,6 +62,7 @@ _CONTROL, _PASSWORD, _HWND, _OFFSCREEN = 30016, 30019, 30020, 30022
 _CAN_INVOKE, _VALUE, _READ_ONLY, _SCROLLS_X, _SCROLLS_Y, _EXPANDED = 30031, 30045, 30046, 30057, 30058, 30070
 _FRAMEWORK, _STATE, _DEFAULT_ACTION, _IS_DIALOG = 30024, 30096, 30100, 30174
 _TYPE_NAME, _WEB_ROLE = 30004, 30101
+_LEVEL, _LEVEL_MIN, _LEVEL_MAX = 30047, 30049, 30050
 _READ_FAST = (_RECT, _PID, _TYPE, _NAME, _FOCUSED, _ENABLED, _ID, _PASSWORD, _HWND, _OFFSCREEN)
 _READ = (*_READ_FAST, _VALUE, _IS_DIALOG, _FRAMEWORK, _TYPE_NAME, _WEB_ROLE)  # the value can be a whole document
 
@@ -92,6 +93,7 @@ _UNSUPPORTED = {0x80040204, 0x80131509, 0x80004001}  # not supported, invalid op
 # The first is the limit for finding a window. One that is busy or just closes gives no answer, so ask it again soon.
 CONNECT_MS, CALL_MS = 500, 2000
 FOCUS_S = 0.3
+KNOB_PX = 20
 MAX_ELEMENTS = 2000  # per window. Nobody can use more, and reading them takes time.
 MAX_TEXT, MAX_VALUE, MAX_DIALOG = 100_000, 4000, 300  # characters
 
@@ -178,6 +180,29 @@ def has_page(elements: Iterable[Element]) -> bool:
 def same_text(a: str, b: str) -> bool:
     """Every toolkit has its own line ends."""
     return a.replace("\r\n", "\n").replace("\r", "\n") == b.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def knob_point(track: Rect, level: float, knob: Rect | None = None, now: float = 0.0) -> tuple[int, int]:
+    """Where the middle of a slider's knob is at `level` (0 to 1).
+
+    `knob` and `now` are the knob and the level at this moment. They tell which end is the lowest level: some vertical
+    sliders begin at the top. Without a knob, it is as wide as the slider is high.
+    """
+    flat = track.width >= track.height
+    first, length = (track.left, track.width) if flat else (track.top, track.height)
+    size = min((knob.width if flat else knob.height) if knob else min(track.width, track.height, KNOB_PX), length)
+
+    def at(part: float) -> int:
+        return round(first + size / 2 + part * (length - size))
+
+    reverse = not flat
+    if knob:
+        middle = knob.center[0 if flat else 1]
+        there, mirrored = abs(at(now) - middle), abs(at(1 - now) - middle)
+        reverse = mirrored < there if there != mirrored else reverse
+    place = at(1 - level if reverse else level)
+    x, y = track.center
+    return (place, y) if flat else (x, place)
 
 
 def label(element: Element) -> str:
@@ -616,6 +641,23 @@ class Uia:
         except COMError:  # it has none. The caller checks what is at the middle.
             pass
         return element.rect.center
+
+    def knob(self, slider: Element, level: float | None = None) -> tuple[int, int]:
+        """The middle of the slider's knob, now or at another level (0 to 1)."""
+        with _readable(label(slider)):
+            low, now, high = (slider.handle.GetCurrentPropertyValue(p) for p in (_LEVEL_MIN, _LEVEL, _LEVEL_MAX))
+            found = slider.handle.FindFirstBuildCache(
+                _DESCENDANTS, self._is(_TYPE, CONTROL_TYPES["thumb"]), self._cache
+            )
+        knob = self._element(found, slider.window, slider.app).rect if found else None
+        if knob and (knob.width <= 0 or knob.height <= 0):
+            knob = None
+        if level is None and knob:
+            return knob.center
+        if not all(isinstance(n, (int, float)) for n in (low, now, high)) or high <= low:
+            raise ActionFailed(f"{label(slider)} does not tell its level.")
+        now = (now - low) / (high - low)
+        return knob_point(slider.rect, now if level is None else level, knob, now)
 
     def scroll(self, direction: str, notches: int, element: Element | None, hwnd: int) -> bool:
         """Scroll the element, what it is in, or else the largest area that scrolls. False when nothing can."""

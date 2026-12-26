@@ -85,6 +85,14 @@ class Browser(Surface, Protocol):
         Chrome starts to report requests with the first call, so call it before the action too.
         """
 
+    def place(
+        self, element: Element, hold: bool = False, level: float | None = None
+    ) -> tuple[float, float, float, float] | None:
+        """Where real input hits the element: x, y, and the size of the viewport, all in CSS pixels.
+
+        `hold` and `level` as in Desktop.place(). None for a message box of the page, which only click() can answer.
+        """
+
     def element_at(self, x: int, y: int) -> Element | None:
         """The page element at a physical screen pixel. For recording."""
 
@@ -106,6 +114,28 @@ class Desktop(Surface, Protocol):
 
     def end_command(self) -> None:
         """The command ended: stop listening, so that an idle app watches nothing."""
+
+    # The real mouse
+    def place(self, element: Element, hold: bool = False, level: float | None = None) -> tuple[int, int]:
+        """The screen pixel where real input hits the element. Raises ActionFailed when something covers it.
+
+        For a slider: `hold` gives the middle of its knob, and `level` (0 to 1) where the knob is at that level.
+        """
+
+    def page_point(self, x: float, y: float, width: float, height: float) -> tuple[int, int]:
+        """The screen pixel of a point of the page in front. All four numbers are CSS pixels."""
+
+    def move_pointer(self, x: int, y: int, go_on: Callable[[], bool]) -> bool:
+        """Move the pointer visibly. False when go_on() said no on the way."""
+
+    def click_at(self, x: int, y: int, button: str = "left", count: int = 1) -> str:
+        """A real click at a pixel of the window in front."""
+
+    def drag(self, start: tuple[int, int], end: tuple[int, int], go_on: Callable[[], bool]) -> bool:
+        """Hold the left button from one pixel to the other, both in the window in front.
+
+        When go_on() says no, the pointer returns to the start before the button goes up. Then the answer is False.
+        """
 
     # Windows and apps
     def foreground(self) -> WindowInfo | None:

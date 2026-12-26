@@ -270,6 +270,44 @@ def test_element_at(page):
     assert page.element_at(int(left + x), int(top + 5)) is None
 
 
+def press_and_release(chrome, place):
+    chrome._mouse(chrome._tab(), place[0], place[1], "left", 1)
+
+
+def test_the_place_for_the_real_mouse(page, site):
+    page.navigate(f"{site}/drag.html")
+    size = tuple(js(page, "[innerWidth, innerHeight]"))
+    card = find(page, "Card")
+    x, y, *rest = page.place(card)
+    assert card.rect.contains(round(x), round(y)) and tuple(rest) == size
+
+    volume = find(page, "Volume", "slider")
+    for level in (0, 0.25, 0.7, 1):  # the browser moves the knob to the pixel that was clicked
+        press_and_release(page, page.place(volume, level=level))
+        value = int(js(page, "document.getElementById('volume').value"))
+        assert abs(value - level * 200) <= 2, (level, value)
+        assert abs(page.place(volume, hold=True)[0] - page.place(volume, level=level)[0]) <= 2
+
+    bass = find(page, "Bass", "slider")
+    press_and_release(page, page.place(bass, level=0.8))
+    assert abs(int(js(page, "document.getElementById('tall').value")) - 80) <= 3
+
+
+def test_a_slider_that_is_only_a_knob(page, site):
+    page.navigate(f"{site}/drag.html")
+    knob = find(page, "Brightness")
+    left = js(page, "document.getElementById('rail').getBoundingClientRect().left")
+    assert page.place(knob, hold=True)[0] == left + 10
+    assert page.place(knob, level=0.5)[0] == left + 150 and page.place(knob, level=1)[0] == left + 290
+
+
+def test_no_place_for_the_mouse(page):
+    save = find(page, "Save all")
+    js(page, "document.body.insertAdjacentHTML('beforeend', '<div id=veil style=\"position:fixed;inset:0\"></div>')")
+    with pytest.raises(ActionFailed, match="covered"):
+        page.place(save)
+
+
 # ---- mouse
 
 

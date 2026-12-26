@@ -804,3 +804,45 @@ def test_the_first_search_waits_until_firefox_describes_its_page(pc):
     pc.browser = "MozillaWindowClass"
     assert pc.find(Target("Play")) is button
     assert pc.find(Target("Play")) is button  # does not read the whole window again
+
+
+# Sliders
+
+
+def test_the_knob_of_a_slider():
+    flat, tall = Rect(100, 10, 316, 30), Rect(10, 100, 30, 316)
+    assert uia.knob_point(flat, 0) == (110, 20) and uia.knob_point(flat, 1) == (306, 20)
+    assert uia.knob_point(flat, 0.5) == (208, 20)
+    assert uia.knob_point(tall, 0) == (20, 306) and uia.knob_point(tall, 1) == (20, 110)  # the bottom is the lowest
+
+    knob = Rect(100, 10, 116, 30)  # at the left end
+    assert uia.knob_point(flat, 0.5, knob, 0) == (208, 20) and uia.knob_point(flat, 1, knob, 0) == (308, 20)
+    assert uia.knob_point(flat, 1, knob, 1) == (108, 20)  # from right to left
+    top = Rect(10, 100, 30, 116)
+    assert uia.knob_point(tall, 1, top, 0) == (20, 308)  # this one begins at the top
+    assert uia.knob_point(tall, 0, Rect(10, 200, 30, 216), 0.5) == (20, 308)  # in the middle nothing tells it
+
+
+def test_the_place_for_the_mouse(pc):
+    asked = []
+    pc.fake.knob = lambda e, level: asked.append(level) or (40, 20)
+    slider = element("slider")
+    assert pc.place(slider) == (50, 20) and asked == []
+    assert pc.place(slider, hold=True) == pc.place(slider, level=0.7) == (40, 20) and asked == [None, 0.7]
+    pc.top = 5
+    with pytest.raises(ActionFailed, match="covers"):
+        pc.place(slider, hold=True)
+    with pytest.raises(ActionFailed, match="covers"):
+        pc.drag((5, 5), (9, 9), lambda: True)
+    with pytest.raises(ActionFailed, match="covers"):
+        pc.click_at(5, 5)
+    assert pc.calls == []
+
+
+def test_the_place_of_a_page(pc):
+    tools, page = Rect(0, 100, 900, 200), Rect(-200, 100, 1000, 700)
+    desktop.windows.pages = lambda h: [tools, page]
+    assert pc.page_point(10, 20, 800, 400) == (-185, 130)  # 150 %
+    desktop.windows.pages = lambda h: [tools]
+    with pytest.raises(ActionFailed, match="where the page is"):
+        pc.page_point(10, 20, 800, 400)

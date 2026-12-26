@@ -11,9 +11,11 @@ from urllib.parse import quote
 WINDOWS = "windows"
 CHROME = "chrome"
 
-ACTIONS = ("open_app", "switch_window", "navigate", "click", "type", "key", "scroll", "wait_for", "window")
+ACTIONS = ("open_app", "switch_window", "navigate", "click", "drag", "type", "key", "scroll", "wait_for", "window")
 DIRECTIONS = ("up", "down", "left", "right")
 
+_LEVEL = re.compile(r"(\d{1,3})%")
+_WAY = re.compile(rf"({'|'.join(DIRECTIONS)}) (\d{{1,4}})")
 _PARAM = re.compile(r"\{([a-z][a-z0-9_]*)\}")
 
 
@@ -25,6 +27,26 @@ def params_in(text: str) -> list[str]:
 def fill(text: str, params: Mapping[str, str]) -> str:
     """Replace {name} with its value. Unknown names raise KeyError. Values are never expanded again."""
     return _PARAM.sub(lambda m: params[m[1]], text)
+
+
+def drag_level(text: str) -> float | None:
+    """0.7 for the end "70%" of a drag, which is a place on a slider. None for every other text."""
+    match = _LEVEL.fullmatch(text)
+    return int(match[1]) / 100 if match and int(match[1]) <= 100 else None
+
+
+def drag_way(text: str) -> tuple[int, int] | None:
+    """(200, 0) for the end "right 200" of a drag, in pixels of the screen. None for every other text."""
+    match = _WAY.fullmatch(text)
+    if not match or not (length := int(match[2])):
+        return None
+    x, y = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}[match[1]]
+    return x * length, y * length
+
+
+def drag_end(text: str) -> str:
+    """The end of a drag in words, for the user."""
+    return f"{text} pixels" if drag_way(text) else f"to {text}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,6 +126,7 @@ class Step:
     navigate       http(s) address          type           the text to type
     key            keys, "ctrl+shift+t"     scroll         up, down, left or right
     window         minimize, maximize, restore or close (the active window)
+    drag           where to, when it is no element: "70%" on a slider, or "right 200" in pixels
     click, wait_for  not used
     `amount` is the number of clicks (click) or wheel notches (scroll).
     """
@@ -115,6 +138,7 @@ class Step:
     button: str = "left"  # left, right or middle
     replace: bool = False  # type: replace the current content of the field
     surface: str = ""  # key and scroll: "" means whichever surface is active
+    onto: Target | None = None  # drag: the element to drop on
 
     def __post_init__(self) -> None:
         if self.action not in ACTIONS:
@@ -128,11 +152,12 @@ class Step:
             self,
             text=fill(self.text, values),
             target=self.target.fill(params) if self.target else None,
+            onto=self.onto.fill(params) if self.onto else None,
         )
 
     def params(self) -> list[str]:
-        t = self.target
-        return params_in(" ".join((self.text, t.name, t.window) if t else (self.text,)))
+        targets = [part for t in (self.target, self.onto) if t for part in (t.name, t.window)]
+        return params_in(" ".join((self.text, *targets)))
 
     def describe(self) -> str:
         """Short text for the status panel."""
@@ -147,6 +172,8 @@ class Step:
             case "click":
                 verb = {"right": "Right-click", "middle": "Middle-click"}.get(self.button, "Click")
                 return f"{'Double-click' if self.amount == 2 else verb} {where}"
+            case "drag":
+                return f"Drag {where} {'onto ' + self.onto.describe() if self.onto else drag_end(self.text)}"
             case "type":
                 shown = self.text if len(self.text) <= 40 else self.text[:39] + "…"
                 return f'Type "{shown}"' + (f" in {where}" if where else "")

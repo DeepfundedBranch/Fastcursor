@@ -76,6 +76,9 @@ settle_limit_ms = 2000
 
 # Pause when the mouse moves this many pixels during a command.
 mouse_pause_px = 12
+
+# true: the mouse pointer moves visibly to every target and clicks there. Slower, but you see what happens.
+visible_mouse = false
 """
 
 
@@ -91,6 +94,7 @@ class Settings:
     quiet_ms: int = 50
     settle_limit_ms: int = 2000
     mouse_pause_px: int = 12
+    visible_mouse: bool = False
     games: frozenset[str] = field(default_factory=frozenset)
 
     @property

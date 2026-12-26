@@ -38,6 +38,12 @@ def test_mistakes_are_explained(tmp_path, text, message):
         config.load(tmp_path)
 
 
+def test_visible_mouse(tmp_path):
+    assert config.load(tmp_path).visible_mouse is False
+    (tmp_path / config.SETTINGS_FILE).write_text("visible_mouse = true", "utf-8")
+    assert config.load(tmp_path).visible_mouse is True
+
+
 def test_voice_can_be_turned_off(tmp_path):
     assert config.load(tmp_path).voice_hotkey == "f9"
     (tmp_path / config.SETTINGS_FILE).write_text("voice_hotkey = ''", "utf-8")

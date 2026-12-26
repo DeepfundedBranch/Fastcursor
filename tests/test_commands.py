@@ -264,3 +264,30 @@ def test_click_uses_the_page_only_when_chrome_is_in_front():
     page.connected = True
     desktop.window_list.reverse()
     assert parse("click sign in", desktop, page) is None
+
+
+def test_drag():
+    screen = [
+        element("slider", "Volume"), element("listitem", "Report"), element("listitem", "Intro to art"),
+        element("listitem", "Old files"), element("listitem", "Notes"), element("link", "Notes"),
+    ]  # fmt: skip
+    for said, text in {
+        "drag volume to 70%": "70%", "slide the volume slider to 70 percent.": "70%", "drag Volume to 0 %": "0%",
+        "drag volume right 100": "right 100", "drag volume left by 90 pixels": "left 90",
+        "drag volume 40 pixels to the left": "left 40", "drag volume 40 px down": "down 40",
+    }.items():  # fmt: skip
+        step = only(said.rstrip("."), screen=screen)
+        assert (step.action, step.target.name, step.text, step.onto) == ("drag", "Volume", text, None), said
+    for said, what, onto in (
+        ("drag report to old files", "Report", "Old files"),
+        ("drag the report file into the old files folder", "Report", "Old files"),
+        ("drag and drop report onto old files", "Report", "Old files"),
+        ("drag intro to art to old files", "Intro to art", "Old files"),
+    ):
+        step = only(said, screen=screen)
+        assert (step.target.name, step.text, step.onto.name) == (what, "", onto), said
+    for said in (
+        "drag report to 70%", "drag volume to 170%", "drag volume right 0", "drag report", "drag report to report",
+        "drag notes to old files", "drag report to nowhere", "drag report to old files and close the window",
+    ):  # fmt: skip
+        assert run(said, screen) is None, said

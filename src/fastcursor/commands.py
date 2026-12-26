@@ -10,7 +10,7 @@ from rapidfuzz import fuzz
 
 from . import keys, locate
 from .interfaces import Browser, Desktop
-from .model import AppEntry, Element, Step, Target, WindowInfo
+from .model import AppEntry, Element, Step, Target, WindowInfo, drag_level, drag_way
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,8 +103,15 @@ _TYPE_MORE = re.compile(
 )
 _ROLE_WORDS = {
     "button": "button", "link": "link", "tab": "tab", "checkbox": "checkbox", "menu item": "menuitem",
-    "field": "edit", "box": "edit",
+    "field": "edit", "box": "edit", "slider": "slider", "file": "listitem", "folder": "listitem",
 }  # fmt: skip
+_DRAG_LEVEL = re.compile(r"(.+) to (\d{1,3}) ?(?:%|percent)", re.IGNORECASE)
+_DRAG_WAY = re.compile(  # "the map left 200", "the map 200 pixels to the left"
+    r"(.+?) (?:(\d{1,4}) ?(?:pixels?|px) (?:to the )?(left|right|up|down)"
+    r"|(?:to the )?(left|right|up|down)(?: by)? (\d{1,4})(?: ?(?:pixels?|px))?)",
+    re.IGNORECASE,
+)
+_DRAG_TO = re.compile(r" (?:on)?to (?:the )?| into (?:the )?", re.IGNORECASE)
 _ROLE = re.compile(rf"(.+) ({'|'.join(_ROLE_WORDS)})", re.IGNORECASE)
 
 
@@ -113,7 +120,7 @@ def parse(
 ) -> Direct | None:
     """The built-in command in the text. None when there is none, or when the text asks for more.
 
-    `check` is called before the screen is read, which only a click needs. It raises when that is not allowed.
+    `check` is called before the screen is read, which only a click and a drag need. It raises when that is not allowed.
     """
     if m := _TYPE.fullmatch(command):
         text = m[1]
@@ -131,7 +138,7 @@ def _find(text: str, desktop: Desktop, browser: Browser | None, check: Callable[
         return fixed
     for pattern, handler in _PATTERNS:
         if m := pattern.fullmatch(text):
-            if check and handler is _click:
+            if check and handler in (_click, _drag):
                 check()
             return handler(m, desktop, browser)
     return None
@@ -192,11 +199,44 @@ def _press_times(shortcut: str, times: int, label: str) -> Direct | None:
 
 def _click(m: re.Match, desktop: Desktop, browser: Browser | None) -> Direct | None:
     kind, name = (m[1] or "left").lower(), m[2]
+    element = _named(name, _enabled(desktop, browser))
+    if not element:
+        return None
+    button = "left" if kind == "double" else kind
+    return _direct(Step("click", target=locate.target_for(element), amount=2 if kind == "double" else 1, button=button))
+
+
+def _drag(m: re.Match, desktop: Desktop, browser: Browser | None) -> Direct | None:
+    elements = _enabled(desktop, browser)
+    if end := _DRAG_LEVEL.fullmatch(m[1]):
+        element = _named(end[1], [e for e in elements if e.role == "slider"])
+        level = f"{int(end[2])}%"
+        return (
+            _direct(Step("drag", locate.target_for(element), level))
+            if element and drag_level(level) is not None
+            else None
+        )
+    if end := _DRAG_WAY.fullmatch(m[1]):
+        element, way = _named(end[1], elements), f"{(end[3] or end[4]).lower()} {int(end[2] or end[5])}"
+        return _direct(Step("drag", locate.target_for(element), way)) if element and drag_way(way) else None
+    # A name can hold the word "to" itself.
+    for word in _DRAG_TO.finditer(m[1]):
+        element, onto = _named(m[1][: word.start()], elements), _named(m[1][word.end() :], elements)
+        if element and onto and element is not onto:
+            return _direct(Step("drag", locate.target_for(element), onto=locate.target_for(onto)))
+    return None
+
+
+def _enabled(desktop: Desktop, browser: Browser | None) -> list[Element]:
+    return [e for e in _active(desktop, browser).elements() if e.enabled]
+
+
+def _named(name: str, elements: list[Element]) -> Element | None:
+    """The one element that the user means, None when there is none or more than one."""
     short = re.sub("^the ", "", name, flags=re.IGNORECASE)
     targets = [Target(name=name), Target(name=short)]
     if role := _ROLE.fullmatch(short):
         targets.append(Target(name=role[1], role=_ROLE_WORDS[role[2].lower()]))
-    elements = [e for e in _active(desktop, browser).elements() if e.enabled]
     for target in targets:
         scores = [(s, e) for e in elements if (s := locate.score(target, e))]
         if scores:
@@ -205,9 +245,7 @@ def _click(m: re.Match, desktop: Desktop, browser: Browser | None) -> Direct | N
             # An exact name wins over similar names. A name with a typo must have no similar name next to it.
             if len(fits) > 1 or (top < locate.EXACT and len(_similar_names(target.name, elements)) > 1):
                 return None
-            button = "left" if kind == "double" else kind
-            step = Step("click", target=locate.target_for(fits[0]), amount=2 if kind == "double" else 1, button=button)
-            return _direct(step)
+            return fits[0]
     return None
 
 
@@ -228,6 +266,7 @@ _PATTERNS: list[tuple[re.Pattern, _Handler]] = [
         (rf"(volume|page) (up|down){_COUNT}", _repeat),
         (r"(?:press|hit) (?:the )?(.+?)(?: key)?(?: (\d+) times)?", _press),
         (r"(?:(left|right|middle|double)[- ]?)?click (?:on )?(.+)", _click),
+        (r"(?:drag|slide) (?:and drop )?(.+)", _drag),
     )
 ]
 

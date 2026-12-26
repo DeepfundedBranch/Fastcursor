@@ -600,19 +600,42 @@ class Chrome:
         if isinstance(element.handle[0], dict):
             return self._answer_dialog(element)
         world, number = self._world(element)
+        point, found = self._aim(world, number)
+        if point:
+            return self._mouse(world.tab, *point, button, count)
+        if not found["around"] or button != "left":
+            raise ActionFailed(_covered(element, found))
+        self._set_focus(world.tab, True)
+        for _ in range(count):
+            self._run(world, f"fc.press({number})")
+        return "js_click"
+
+    def _aim(self, world: World, number: int) -> tuple[tuple[float, float] | None, dict]:
+        """A point of the viewport where a click hits the element, None when there is none. And what page.js said."""
         for _ in range(2):
             place = self._place(world)
             found = self._ask(world, f"fc.target({number}, {json.dumps(place.clip)})")
             if "point" in found:
                 x, y = found["point"]
-                return self._mouse(world.tab, x + place.dx, y + place.dy, button, count)
+                return (x + place.dx, y + place.dy), found
             self._run(world, f"fc.reveal({number})")
-        if not found["around"] or button != "left":
-            raise ActionFailed(f'"{element.name}" is covered by "{found["by"]}".')
-        self._set_focus(world.tab, True)
-        for _ in range(count):
-            self._run(world, f"fc.press({number})")
-        return "js_click"
+        return None, found
+
+    def place(
+        self, element: Element, hold: bool = False, level: float | None = None
+    ) -> tuple[float, float, float, float] | None:
+        if isinstance(element.handle[0], dict):
+            return None
+        world, number = self._world(element)
+        point, found = self._aim(world, number)
+        if not point:
+            raise ActionFailed(_covered(element, found))
+        if element.role == "slider" and (hold or level is not None):
+            x, y = self._ask(world, f"fc.knob({number}, {json.dumps(level)})")["point"]
+            place = self._place(world)
+            point = x + place.dx, y + place.dy
+        width, height = self._read(lambda top: self._run(top, "[innerWidth, innerHeight]")["value"])
+        return *point, width, height
 
     def click_point(self, point: tuple[float, float], button: str = "left", count: int = 1) -> str:
         width, height = self._read(lambda world: self._run(world, "[innerWidth, innerHeight]")["value"])
@@ -861,3 +884,7 @@ class Chrome:
             return False
         opening = time.monotonic() < tab.opening_until or any(t.new for t in list(self._tabs.values()))
         return opening or tab.navigating > 0 or not tab.ready
+
+
+def _covered(element: Element, found: dict) -> str:
+    return f'"{element.name}" is covered by "{found["by"]}".'
