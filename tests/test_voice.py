@@ -33,11 +33,13 @@ def test_clean(heard, command):
 @pytest.fixture
 def library(monkeypatch):
     """onnx_asr with a scripted model."""
-    asr = SimpleNamespace(loads=[], hears="Open Notepad.")
+    letters = SimpleNamespace(_vocab=dict(enumerate([" wiz", "tree", "т", "é", "<blk>"])))
+    letters._decode = lambda *args: (np.array([1, 2, 9, 5, 0], np.float32), 3, args)
+    asr = SimpleNamespace(loads=[], hears="Open Notepad.", inside=letters)
 
     def load_model(name, path, **options):
         asr.loads.append((name, path, options["quantization"]))
-        return SimpleNamespace(recognize=lambda sound: asr.hears)
+        return SimpleNamespace(recognize=lambda sound: asr.hears, asr=asr.inside)
 
     asr.load_model = load_model
     monkeypatch.setitem(sys.modules, "onnx_asr", asr)
@@ -50,6 +52,13 @@ def test_the_model_loads_once(library, tmp_path):
     recognizer.load()
     assert recognizer.text(LOUD) == recognizer.text(LOUD) == "Open Notepad"
     assert library.loads == [(voice.MODEL, tmp_path, "int8")]
+
+
+def test_only_english_letters_can_be_chosen(library, tmp_path):
+    voice.Recognizer(tmp_path).text(LOUD)
+    scores, step, state = library.inside._decode("tokens", "state")
+    assert scores.argmax() == 1 and list(np.isinf(scores)) == [False, False, True, True, False]
+    assert (step, state) == (3, ("tokens", "state"))
 
 
 def test_no_command_without_words(library, tmp_path):

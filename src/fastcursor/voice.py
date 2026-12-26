@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     import numpy as np
 
 # NVIDIA Parakeet TDT 0.6B v2 (CC BY 4.0), English only, converted by istupakov. The revision never changes.
-# v3 knows 25 languages and guesses one for each command, so a short name could come back in Cyrillic letters.
+# v3 knows 25 languages and guesses one for each command, so a short name could come back in Russian.
 MODEL = "nemo-parakeet-tdt-0.6b-v2"
 REPO, REVISION = "istupakov/parakeet-tdt-0.6b-v2-onnx", "13288b36e8b7a7e90d46f10cae60d9c5ec7b1d45"
 FILES = {  # name -> bytes
@@ -125,6 +125,19 @@ def microphone_name() -> str:
         raise FastcursorError("Windows has no microphone.") from e
 
 
+def _only_english_letters(asr) -> None:
+    """The English model also knows single Russian, Greek and accented letters. It can no longer choose them."""
+    decode = asr._decode
+    others = [number for number, token in asr._vocab.items() if not token.isascii()]
+
+    def choose(*args):
+        scores, step, state = decode(*args)
+        scores[others] = float("-inf")
+        return scores, step, state
+
+    asr._decode = choose
+
+
 class Recognizer:
     """Loads the model into RAM once, in the background, and then turns sound into text."""
 
@@ -148,6 +161,7 @@ class Recognizer:
             # Its threads would go on using the processor for a moment after each command.
             options.add_session_config_entry("session.intra_op.allow_spinning", "0")
             model = onnx_asr.load_model(MODEL, self.folder, quantization="int8", sess_options=options)
+            _only_english_letters(model.asr)
             model.recognize(np.zeros(RATE, np.float32))  # the first time is slower
             result.set_result(model)
         except Exception as e:

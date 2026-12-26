@@ -89,8 +89,9 @@ Written while building, without asking. Each one can be changed.
   it needs no key. A command of 2 seconds took about 0.15 s on a cloud computer with 4 processors. An online
   service would get the sound and usually needs a paid key.
 - **English only.** The first model, v3, knows 25 languages and guesses one for each command. A short name such as
-  "WizTree" could come back in Russian. v2 has only English words, and heard "open WizTree" correctly in every test. It
-  often writes short texts with capitals: "type hello world" types "Hello World".
+  "WizTree" could come back in Russian. v2 is trained on English and heard "open WizTree" correctly in every test. Its
+  word list still has some Russian, Greek and accented letters, so fastcursor removes them from the choice. v2 often
+  writes short texts with capitals: "type hello world" types "Hello World".
 - Half a second of noise can sound like "okay" or "mm-hmm" to the model. Such words alone are no command.
 - **One shortcut for speaking and typing.** Holding Ctrl+Shift+Space speaks. A press shorter than 0.3 s opens the command
   box, so the box opens when the keys come up and not when they go down. With two different shortcuts, or without voice

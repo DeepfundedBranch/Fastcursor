@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import sys
 import time
-import unicodedata
 from pathlib import Path
 
 import pytest
@@ -54,9 +53,13 @@ def test_spoken_commands(recognizer, show, spoken, command):
     assert heard.casefold() == command
 
 
-def test_the_model_only_knows_english_letters():
-    words = (MODEL / "vocab.txt").read_text("utf-8")
-    assert "tree" in words and not [c for c in words if c.isalpha() and unicodedata.name(c)[:5] != "LATIN"]
+def test_the_model_cannot_write_russian(recognizer, monkeypatch):
+    asr, seen = recognizer._model.result().asr, []
+    russian = next(number for number, token in asr._vocab.items() if token == "я")
+    decode = asr._decode
+    monkeypatch.setattr(asr, "_decode", lambda *args: seen.append(decode(*args)) or seen[-1])
+    assert recognizer.text(speak("open wiztree")).isascii()
+    assert seen and all(scores[russian] == float("-inf") for scores, _, _ in seen)
 
 
 @pytest.mark.parametrize("seconds", [0.5, 2])

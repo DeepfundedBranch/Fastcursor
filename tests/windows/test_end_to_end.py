@@ -32,7 +32,7 @@ from test_chrome_end_to_end import ScriptedClaude, Site
 
 from fastcursor import app as app_module
 from fastcursor import config
-from fastcursor.app import App
+from fastcursor.app import TAP_S, App
 from fastcursor.chrome import Chrome, find_chrome
 from fastcursor.claude.usage import Usage
 from fastcursor.errors import FastcursorError
@@ -409,7 +409,7 @@ def test_a_spoken_command_opens_notepad(tmp_path, play):
         sent._send([sent._key(code) for code in held])
         try:
             wait_until(lambda: p.ui._listening.visible, "the sign for the microphone")
-            time.sleep(0.2)
+            time.sleep(TAP_S)
             assert p.ui._listening.visible and not p.app._busy.is_set()
         finally:
             sent._send([sent._key(code, up=True) for code in held])
