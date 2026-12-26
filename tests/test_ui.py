@@ -949,3 +949,164 @@ def test_windows_get_their_styles_and_the_keyboard_goes_back(run):
 def test_the_monitor_of_a_point():
     area, scale = win_style.monitor_at(None, 0, 0)
     assert area.width > 100 and area.height > 100 and scale >= 1
+
+
+# Without hands, and with larger text
+
+
+@pytest.mark.parametrize(
+    ("words", "sure", "expected"),
+    [
+        ("Yes.", True, [True]),
+        ("Yes, please", True, [True]),
+        ("Yes.", False, []),  # somebody else in the room can say that
+        ("Yes, that film was good", True, []),
+        ("No.", False, [False]),
+        ("Cancel", True, [False]),
+        ("open notepad", True, []),
+    ],
+)
+def test_confirm_by_voice(run, words, sure, expected):
+    def body(rig):
+        rig.ui.set_voice(True, "computer")
+        answer = rig.ask(rig.ui.confirm, "Send it?", "To: everyone")
+        assert 'You can say "computer, yes" or "computer, no".' in rig.texts(rig.dialog)
+        assert not rig.ui.answer(words, sure, time.monotonic() - 60)  # said before the question came
+        rig.ready()
+        assert rig.ui.answer(words, sure, time.monotonic()) == bool(expected)
+        if expected:
+            wait_for(lambda: answer)
+        assert answer == expected and rig.dialog.visible != bool(expected)
+
+    run(body)
+
+
+@pytest.mark.parametrize(
+    ("words", "sure", "expected"),
+    [("Two.", True, [1]), ("the first one", True, [0]), ("Mail", True, [2]), ("two", False, []), ("four", True, []),
+     ("cancel", False, [None])],
+)  # fmt: skip
+def test_choose_by_voice(run, words, sure, expected):
+    def body(rig):
+        answer = rig.ask(rig.ui.choose, "Which one?", ["Maps", "Music", "Mail"])
+        rig.ready()
+        assert rig.ui.answer(words, sure, time.monotonic()) == bool(expected)
+        if expected:
+            wait_for(lambda: answer)
+        assert answer == expected
+
+    run(body)
+
+
+def test_the_save_form_by_voice(run):
+    def body(rig):
+        answer = rig.ask(rig.ui.edit_route, "Mail", "open my mail", ["Open Mail"], [])
+        rig.ready(rig.form)
+        assert not rig.ui.answer("cancel", False, time.monotonic()) and rig.form.visible
+        assert rig.ui.answer("Save it.", True, time.monotonic())
+        wait_for(lambda: answer)
+        assert answer == [RouteForm("Mail", "open my mail", {})]
+        assert not rig.ui.answer("yes", True, time.monotonic())  # nothing is asked any more
+
+    run(body)
+
+
+def test_the_box_tells_when_it_closes(run):
+    def body(rig):
+        closed = []
+        rig.ui.set_voice(True, "")
+        rig.ui.show_box(lambda: closed.append(1))
+        wait_for(lambda: rig.box.visible)
+        assert any(text.startswith("Type, or just speak.") for text in rig.texts(rig.box)) and not closed
+        rig.ui.hide_box()
+        assert rig.tk(lambda: (rig.box.visible, closed)) == (False, [1])
+        rig.ui.show_box()
+        rig.tk(rig.box.hide)
+        assert closed == [1]
+
+    run(body)
+
+
+def numbers_on(rig):
+    layer = rig.ui._numbers.layer
+
+    def look():
+        canvas = layer.canvas
+        texts = [canvas.itemcget(i, "text") for i in canvas.find_all() if canvas.type(i) == "text"]
+        return texts, list(rig.ui._numbers.boxes), layer.visible
+
+    return rig.tk(look)
+
+
+def test_numbers(run):
+    def body(rig):
+        same = Rect(100, 100, 300, 130)
+        rig.ui.numbers([Rect(10, 10, 60, 30), same, same, same, Rect(100, 300, 104, 304)])
+        texts, boxes, visible = numbers_on(rig)
+        assert texts == ["1", "2", "3", "4", "5"] and visible
+        assert not any(marks._overlap(a, b) for i, a in enumerate(boxes) for b in boxes[:i])
+        assert boxes[1].left == 100 and marks._overlap(boxes[4], Rect(100, 300, 104, 304))
+        rig.ui.numbers([])
+        assert numbers_on(rig) == ([], [], False)
+
+    run(body)
+
+
+def test_numbers_go_away_with_their_window(run, monkeypatch):
+    front = [(1, Rect(0, 0, 500, 500))]
+    monkeypatch.setattr(marks, "_front", lambda: front[0])
+
+    def body(rig):
+        rig.ui.numbers([Rect(10, 10, 60, 30)])
+        assert numbers_on(rig)[2]
+        front[0] = 1, Rect(50, 0, 550, 500)
+        wait_for(lambda: not rig.ui._numbers.layer.visible)
+
+    run(body)
+
+
+def test_many_numbers_are_quick(run):
+    def body(rig):
+        places = [Rect(x * 40, y * 40, x * 40 + 30, y * 40 + 30) for y in range(12) for x in range(20)]
+        start = time.perf_counter()
+        rig.ui.numbers(places)
+        assert len(numbers_on(rig)[0]) == 240 and time.perf_counter() - start < 1
+
+    run(body)
+
+
+def test_larger_text(run, monkeypatch):
+    monkeypatch.setattr(win_style, "monitor_at", lambda *_: (Rect(0, 0, 1920, 1040), 1.0))
+
+    def body(rig):
+        rig.ui.set_text_size(100)
+        rig.ui.notify("a message", error=True)
+        rig.tk(lambda: None)
+        normal = rig.panel.top.winfo_reqwidth()
+        rig.ui.set_text_size(150)
+        rig.tk(lambda: None)
+        assert rig.ui.text_size() == 150 and rig.panel.top.winfo_reqwidth() == pytest.approx(normal * 1.5, rel=0.05)
+        rig.ui.set_text_size(225)
+        rig.tk(lambda: None)
+        assert 1.5 < rig.panel.scale < 1.9  # the largest window must still fit
+        rig.ui.set_text_size(0)
+        rig.tk(lambda: None)
+        assert rig.ui.text_size() == round(win_style.text_scale() * 100)
+
+    run(body)
+
+
+def test_a_long_answer_is_shown_whole(run):
+    def body(rig):
+        answer = "The page is about cats. " * 12
+        rig.ui.status(Status(goal="what is this", state="done", message=answer))
+        shown = " ".join(" ".join(rig.texts(rig.panel)).split())
+        assert answer.strip() in shown and "…" not in shown
+
+    run(body)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
+def test_the_accessibility_settings_of_windows():
+    assert 1 <= win_style.text_scale() <= 2.25
+    assert 1000 <= win_style.message_ms() <= 300_000

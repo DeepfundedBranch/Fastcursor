@@ -59,6 +59,47 @@ def test_the_old_voice_key_is_replaced_once(tmp_path):
     settings = config.load(tmp_path)
     assert settings.one_hotkey and settings.quiet_ms == 60 and settings.vault_dir == "D:\\Zażółć"
     new = path.read_text("utf-8")
-    assert new == old.replace(config._OLD_VOICE, config._NEW_VOICE) and config._NEW_VOICE in config.DEFAULT_SETTINGS
+    assert new.startswith(old.replace(config._OLD_VOICE, config._NEW_VOICE).rstrip())
+    assert config._NEW_VOICE in config.DEFAULT_SETTINGS
     path.write_text(new.replace('voice_hotkey = "ctrl+shift+space"', 'voice_hotkey = "f9"'), "utf-8")
     assert config.load(tmp_path).voice_hotkey == "f9"  # the user wants it
+
+
+def test_an_old_file_gets_the_new_settings_once(tmp_path):
+    path = tmp_path / config.SETTINGS_FILE
+    path.write_text("# mine\nquiet_ms = 70  # slow PC\nhands_free = false\n", "utf-8")
+    settings = config.load(tmp_path)
+    text = path.read_text("utf-8")
+    assert not settings.hands_free and settings.quiet_ms == 70
+    assert text.startswith("# mine\nquiet_ms = 70  # slow PC\nhands_free = false\n\n")
+    assert text.count("hands_free =") == text.count("quiet_ms =") == text.count("wake_word =") == 1
+    assert "Use 1.5" not in text and "Take 1.5 or 2 if you speak slowly." in text
+    config.load(tmp_path)
+    assert path.read_text("utf-8") == text
+
+
+def test_a_setting_changes_in_the_file(tmp_path):
+    settings = config.load(tmp_path)
+    before = (tmp_path / config.SETTINGS_FILE).read_text("utf-8")
+    settings.change("hands_free", False)
+    settings.change("text_size", 125)
+    after = (tmp_path / config.SETTINGS_FILE).read_text("utf-8")
+    assert after == before.replace("hands_free = true", "hands_free = false").replace(
+        "text_size = 0", "text_size = 125"
+    )
+    again = config.load(tmp_path)
+    assert (again.hands_free, again.text_size) == (False, 125) == (settings.hands_free, settings.text_size)
+
+
+@pytest.mark.parametrize(
+    "text", ["wake_word = ' '", "speech_pause = 0", "speech_pause = 9", "read_aloud = 'loud'", "text_size = 20"]
+)
+def test_accessibility_settings_are_checked(tmp_path, text):
+    (tmp_path / config.SETTINGS_FILE).write_text(text, "utf-8")
+    with pytest.raises(FastcursorError, match=text.split()[0]):
+        config.load(tmp_path)
+
+
+def test_a_whole_number_of_seconds(tmp_path):
+    (tmp_path / config.SETTINGS_FILE).write_text("speech_pause = 2\nwake_word = ''\nhands_free = false", "utf-8")
+    assert config.load(tmp_path).speech_pause == 2.0

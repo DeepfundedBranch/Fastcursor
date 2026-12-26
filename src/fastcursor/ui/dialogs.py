@@ -12,6 +12,8 @@ from textwrap import shorten
 from ..control import RunControl
 from ..interfaces import RouteForm
 from ..model import params_in
+from ..numbers import place
+from ..own import simple
 from .window import ACCENT, BACKGROUND, BAD, BORDER, BUTTON, MUTED, TEXT, Fonts, Rows, Window, fit
 
 WIDTH = 460
@@ -22,6 +24,11 @@ CONTROL_KEY = 0x4  # bit in event.state
 # The dialog takes the keyboard while the user, or this app itself, may still be typing into another
 # program. An answer in the first moment was therefore not meant for the dialog.
 IGNORE_S = 0.3
+
+# Answers by voice, as own.simple() writes them. Yes has to be meant, so it needs the wake word or the key.
+YES = {"yes", "yes please", "yes do it", "confirm", "allow it", "allow"}
+NO = {"no", "no thanks", "no thank you", "cancel", "stop", "don't", "do not", "don't do it"}
+SAVE_IT = {"save", "save it", "yes", "yes please"}
 
 PARAMETER = re.compile(r"[a-z][a-z0-9_]*")
 
@@ -40,6 +47,13 @@ class Question:
     def key(self, dialog: Dialog, event: tk.Event) -> None:
         """A key other than Esc."""
 
+    def hear(self, dialog: Dialog, words: str, sure: bool) -> bool:
+        """Something that was said. True when it is an answer. `sure`: the user was speaking to fastcursor."""
+        if words not in NO:
+            return False
+        dialog.answer(None)
+        return True
+
 
 class Dialog(Window):
     """With `control`, Stop closes the question. Without it, only the user's answer does."""
@@ -50,6 +64,7 @@ class Dialog(Window):
         self._waiting: deque[Question] = deque()
         self._question: Question | None = None
         self._opened = 0.0
+        self.wake = ""  # the wake word, when questions can be answered without a key
         self.top.protocol("WM_DELETE_WINDOW", lambda: self.answer(None))
         self.top.bind("<Escape>", lambda _: self.answer(None))
         self.top.bind("<Key>", self._key)
@@ -67,6 +82,18 @@ class Dialog(Window):
         """The user answered."""
         if self._question and time.monotonic() - self._opened >= IGNORE_S:
             self._finish(answer)
+
+    def hear(self, words: str, sure: bool, since: float) -> bool:
+        """Something that was said from `since` on. True when it was an answer to the question here."""
+        if not self._question or since < self._opened:
+            return False
+        return self._question.hear(self, simple(words), sure)
+
+    def spoken_hint(self, body: tk.Frame, *answers: str) -> None:
+        """How to answer without a key."""
+        if self.wake:
+            said = " or ".join(f'"{self.wake}, {a}"' for a in answers)
+            self.label(body, f"You can say {said}.", MUTED, size=12).pack(fill="x", pady=(self.px(10), 0))
 
     def _open_next(self) -> None:
         self._question = self._waiting.popleft()
@@ -122,6 +149,7 @@ class Confirm(Question):
                 label = dialog.label(body, colour=colour, bold=bold, size=16 if bold else 14)
                 label.configure(text=fit(dialog.font(16 if bold else 14, bold), text, width, lines))
                 label.pack(fill="x", pady=(0, px(6)))
+        dialog.spoken_hint(body, "yes", "no")
         row = dialog.buttons(body)
         # Tab does not reach Yes, so that Enter and the space bar can never mean Yes.
         yes = dialog.button(row, "Yes", lambda: dialog.answer(True), underline=0, width=8, takefocus=False)
@@ -138,6 +166,12 @@ class Confirm(Question):
             dialog.answer(True)
         elif key in ("n", "return", "kp_enter"):
             dialog.answer(None)
+
+    def hear(self, dialog: Dialog, words: str, sure: bool) -> bool:
+        if sure and words in YES:
+            dialog.answer(True)
+            return True
+        return super().hear(dialog, words, sure)
 
 
 class Choose(Question):
@@ -159,6 +193,7 @@ class Choose(Question):
         rows.pack(fill="x")
         self._rows = Rows(dialog, rows, WIDTH, lambda i: dialog.answer(self._first() + i))
         dialog.label(body, "Enter or a number chooses. Esc closes.", MUTED, size=12).pack(fill="x", pady=(px(10), 0))
+        dialog.spoken_hint(body, "one", "cancel")
         self._draw()
         return body
 
@@ -171,6 +206,16 @@ class Choose(Question):
             dialog.answer(self._selected)
         elif event.char.isdecimal() and 1 <= int(event.char) <= len(self._options):
             dialog.answer(int(event.char) - 1)
+
+    def hear(self, dialog: Dialog, words: str, sure: bool) -> bool:
+        if not sure or words in NO:
+            return super().hear(dialog, words, sure)
+        named = [i for i, option in enumerate(self._options) if simple(option) == words]
+        index = named[0] if named else place(words)
+        if index is None or index >= len(self._options):
+            return False
+        dialog.answer(index)
+        return True
 
     def _first(self) -> int:
         return max(self._selected - self.VISIBLE + 1, 0)
@@ -304,6 +349,7 @@ class EditRoute(Question):
         self._show = lambda text, colour=BAD: self._problem.configure(
             text=fit(dialog.font(), text, width, 2), fg=colour
         )
+        dialog.spoken_hint(body, "save", "cancel")
         row = dialog.buttons(body)
         self._save = lambda: self._submit(dialog)
         dialog.button(row, "Save", self._save, main=True, width=8).pack(side="left", padx=(0, px(8)))
@@ -313,6 +359,12 @@ class EditRoute(Question):
     def key(self, dialog: Dialog, event: tk.Event) -> None:
         if event.keysym in ("Return", "KP_Enter"):
             event.widget.invoke() if isinstance(event.widget, tk.Button) else self._save()
+
+    def hear(self, dialog: Dialog, words: str, sure: bool) -> bool:
+        if sure and words in SAVE_IT:
+            self._save()
+            return True
+        return sure and super().hear(dialog, words, sure)  # no stranger can close it and lose a recording
 
     @property
     def template(self) -> str:

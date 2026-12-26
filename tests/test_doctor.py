@@ -127,6 +127,7 @@ def test_voice(run, settings, monkeypatch):
     settings.voice_hotkey = "f9"
     out = run()[1]
     assert "Voice: hold f9 and speak. Microphone: Headset" in out and "Hotkeys: f9 is free" in out
+    assert 'Hands-free: on, so the microphone is always open. Say "computer" and a command.' in out
     monkeypatch.setattr(doctor, "microphone_name", fail(FastcursorError("Windows has no microphone.")))
     code, out = run()
     assert code == 0 and "[warning] Voice: Windows has no microphone." in out

@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from fastcursor.win import processes
+from fastcursor.win import processes, winapi
 
 pytestmark = pytest.mark.windows
 if sys.platform != "win32":
@@ -55,3 +55,14 @@ def test_blocked_reason_is_fast():
     ms = (time.perf_counter() - start) * 10
     print(f"blocked_reason: {ms:.3f} ms")
     assert ms < 2
+
+
+def test_a_screen_reader_is_noticed():
+    assert not processes.screen_reader()
+    set_screen_reader = 0x47
+    try:
+        assert winapi.SystemParametersInfoW(set_screen_reader, 1, None, 0)
+        assert processes.screen_reader()
+    finally:
+        winapi.SystemParametersInfoW(set_screen_reader, 0, None, 0)
+    assert not processes.screen_reader()

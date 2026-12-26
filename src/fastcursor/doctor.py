@@ -15,6 +15,7 @@ from typing import NamedTuple
 from .config import Settings
 from .errors import FastcursorError
 from .interfaces import Desktop
+from .own import first_wake_word
 from .voice import installed, microphone_name
 
 OK, NOTE, WARN, FAIL = "ok", "note", "warning", "PROBLEM"
@@ -146,6 +147,11 @@ def _voice(settings: Settings) -> Iterator[Check]:
         try:
             tap = ", or tap it to type" if settings.one_hotkey else ""
             yield Check(OK, "Voice", f"hold {settings.voice_hotkey} and speak{tap}. Microphone: {microphone_name()}")
+            word = first_wake_word(settings)
+            on = (
+                f'on, so the microphone is always open. Say "{word}" and a command. To end it: "{word}, stop listening"'
+            )
+            yield Check(NOTE, "Hands-free", on if settings.hands_free else "off")
         except FastcursorError as e:
             yield Check(WARN, "Voice", f"{e} Voice commands do not work without one.")
 

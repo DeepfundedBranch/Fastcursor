@@ -6,20 +6,21 @@ import logging
 import queue
 import threading
 import tkinter as tk
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 
 from ..control import RunControl
 from ..interfaces import RouteForm
-from ..model import Mark, Status
+from ..model import Mark, Rect, Status
 from . import win_style
 from .box import Box
 from .dialogs import Choose, Confirm, Dialog, EditRoute, Question
-from .marks import Marks
+from .marks import Marks, Numbers
 from .panel import UNDER_WAY, ListeningSign, Panel, RecordingSign
 from .window import Fonts, new_root
 
 log = logging.getLogger(__name__)
+ANSWER_S = 1.0  # the longest wait for the Tk thread
 
 
 class TkUI:
@@ -47,12 +48,16 @@ class TkUI:
         self._listening = ListeningSign(root, fonts)
         self._dialog = Dialog(root, fonts, control)
         self._marks = Marks(root, fonts)
+        self._numbers = Numbers(root, fonts)
+        self._fonts = fonts
         self._started = 0.0  # identifies the command
         # A window of its own: the next command, its questions and its Stop must not touch an unsaved route.
         self._form = Dialog(root, fonts, None)
         before = win_style.foreground()
-        windows = (self._box, self._panel, self._sign, self._listening, self._dialog, self._form, *self._marks.layers)
-        for window in windows:
+        self._windows = (self._box, self._panel, self._sign, self._listening, self._dialog, self._form,
+                         *self._marks.layers, self._numbers.layer)  # fmt: skip
+        fonts.larger = win_style.text_scale()
+        for window in self._windows:
             window.warm()
         win_style.activate(before)
         threading.Thread(target=self._wake_tk, name="tk-wake", daemon=True).start()
@@ -141,6 +146,9 @@ class TkUI:
     def mark(self, mark: Mark) -> None:
         self.call(lambda: self._marks.add(mark))
 
+    def numbers(self, places: Sequence[Rect]) -> None:
+        self.call(lambda: self._numbers.show(places))
+
     def unmark(self, notes: bool = True) -> None:
         self.call(lambda: self._marks.clear(notes))
 
@@ -160,8 +168,48 @@ class TkUI:
 
     # The rest of the app
 
-    def show_box(self) -> None:
-        self.call(self._box.open)
+    def show_box(self, on_close: Callable[[], object] | None = None) -> None:
+        """`on_close` is called in the Tk thread when the box goes away, for whatever reason."""
+        self.call(lambda: self._box.open(on_close))
+
+    def hide_box(self) -> None:
+        self.call(self._box.hide)
+
+    def answer(self, words: str, sure: bool, since: float) -> bool:
+        """Something that was said from the time.monotonic() `since` on. True when it answered a question.
+
+        `sure`: the user was speaking to fastcursor, with the wake word or the key. Only then it can mean Yes.
+        """
+        taken, done = [], threading.Event()
+
+        def work() -> None:
+            taken.append(any(dialog.hear(words, sure, since) for dialog in (self._dialog, self._form)))
+            done.set()
+
+        self.call(work)
+        return done.wait(ANSWER_S) and taken[0]
+
+    def set_voice(self, box: bool, wake: str) -> None:
+        """What the windows say about voice commands. `wake` is "" when they need a key."""
+
+        def work() -> None:
+            self._box.voice = box
+            self._dialog.wake = self._form.wake = wake
+
+        self.call(work)
+
+    def set_text_size(self, percent: int) -> None:
+        """0: as large as Windows shows its own texts."""
+
+        def work() -> None:
+            self._fonts.larger = percent / 100 if percent else win_style.text_scale()
+            self._box.adapt(0, 0)  # the others follow when they open
+            self._panel.render()
+
+        self.call(work)
+
+    def text_size(self) -> int:
+        return round(self._fonts.larger * 100)
 
     def set_recording(self, on: bool, on_stop: Callable[[], object] | None = None) -> None:
         self.call(lambda: self._sign.set(on, on_stop))

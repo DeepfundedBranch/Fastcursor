@@ -105,16 +105,41 @@ Written while building, without asking. Each one can be changed.
 - When Ctrl or Shift comes up before Space, the held Space would go on as text or press a button. So Space, Ctrl+Space and
   Shift+Space are hotkeys without a function while the shortcut is held. A command starts when all keys are up, at the
   latest after 1 s, because Ctrl or Shift opens the safe mode of some programs at their start.
-- **Hold a key to speak.** The microphone runs only while the key is down, and a sign shows it. fastcursor never
-  listens in the background, so a video or another person cannot give a command. No hook is needed: the hotkey tells when
-  the key goes down, and then its state is read every 10 ms.
+- **Hold a key to speak.** This needs no wake word, and it stays the surest way in a loud room. No hook is needed: the
+  hotkey tells when the key goes down, and then its state is read every 10 ms. For listening without a key, see the next
+  part. With `hands_free = false` the microphone runs only while the key is down or after a tap.
 - Recording goes on until the sound from the moment of the release has arrived, at most 0.5 s. Otherwise the last word
   would be cut.
-- **While a command runs**, only "stop", "pause" and "continue" work by voice. Safety questions cannot be answered by
-  voice, because a word that is not understood correctly could confirm a deletion.
+- **While a command runs**, only "stop", "pause" and "continue" work by voice, and the answers to a question.
 - The words are not written to the log.
 - The model files have a fixed revision, and no Hugging Face login is read.
 - "open youtube" and a few other names open the website, unless an app has this name.
+
+## Use without hands
+
+- **Listening without a key is on after the installation.** You asked for it to work by itself. It means an open
+  microphone, so HOME.md says it first, `doctor` shows it, and one sentence or one click in the tray menu ends it.
+- **The wake word is found by the same speech model**, not by a second one. This needs no more storage and allows any
+  English word. Sound that is not louder than the room is not looked at. During longer talk without the wake word only the
+  last 1.5 s are looked at, so a film costs little.
+- **The wake word counts at the start of a sentence only.** "My computer is slow" is no command. "Computer shops are
+  closed" would be one, so a rare word such as "hey claude" is safer in a room with much talk.
+- **Questions can be answered by voice.** This changes an earlier decision, because someone who cannot use a mouse or
+  keyboard could not go on. "Yes" counts only with the wake word or the key, only as the whole sentence, only when it began
+  after the question appeared, and not while the app reads aloud. "No", "cancel" and "stop" always count, because a wrong
+  one does no harm.
+- **What the app reads aloud can never be a command.** Its own microphone hears it, and a page could contain "computer,
+  open ...". So meanwhile only "stop" and "no" count, and the wake word is taken out of every text before it is spoken.
+  Any other command ends the reading, so it has to be said twice, but nobody has to wait for the end of a long answer.
+- The voice belongs to Windows and works offline. It gets every text as plain text: with its markup, a web page could play
+  sound files.
+- **After a spoken command the form for saving a route does not open.** It would stand in front of the next command. "Save
+  this command" opens it.
+- **Numbers** use the same list of elements as Claude, with the same safety questions before a click. They go away as soon
+  as the window moves, because a number at a wrong place is worse than none.
+- Text size and reading time come from the accessibility settings of Windows. The size stops growing where the largest
+  window would no longer fit on the monitor.
+- "Done." is spoken only with a screen reader or `read_aloud = "on"`. The others see the panel.
 
 ## The real mouse
 
@@ -207,6 +232,8 @@ Written while building, without asking. Each one can be changed.
 
 ## Later, not now
 
+- **More for use without hands:** dictation of longer texts with corrections, a grid for places that are no button, and
+  reading a selected text aloud without Claude.
 - **Chained commands across apps**, for example "open YouTube, open Discord, right-click on a person, mute them". The core
   comes first. It already leaves room for this: every step names its own app and window, so one route can go through
   several programs, and a command with several parts goes to Claude as a whole instead of being cut at the first part.

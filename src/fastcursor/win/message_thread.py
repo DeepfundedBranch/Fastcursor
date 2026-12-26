@@ -61,7 +61,7 @@ _NOTIFYICON_VERSION_4 = 4
 _TPM = 0x0002 | 0x0080 | 0x0100  # RIGHTBUTTON | NONOTIFY | RETURNCMD
 _SM_CXSMICON = 49
 
-Menu = list[tuple[str, Callable[[], None]]]
+Menu = list[tuple[str | Callable[[], str], Callable[[], None]]]
 
 
 class MessageThread:
@@ -236,7 +236,7 @@ class MessageThread:
         x, y = ctypes.c_int16(position & 0xFFFF).value, ctypes.c_int16(position >> 16 & 0xFFFF).value
         popup = CreatePopupMenu()
         for number, (label, _) in enumerate(self._menu, 1):
-            AppendMenuW(popup, 0, number, label)
+            AppendMenuW(popup, 0, number, label() if callable(label) else label)
         # Without the next two calls around the menu it stays open after a click somewhere else.
         SetForegroundWindow(self._window)
         choice = TrackPopupMenu(popup, _TPM, x, y, 0, self._window, None)

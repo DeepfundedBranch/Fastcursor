@@ -8,6 +8,7 @@ from collections.abc import Callable
 
 from ..control import RunControl
 from ..model import Status
+from . import win_style
 from .window import ACCENT, BACKGROUND, BAD, BLACK, GOOD, MUTED, RED, TEXT, WARNING, Fonts, Window, fit
 
 WIDTH = 380
@@ -15,6 +16,7 @@ MARGIN = 12
 TICK_MS = 200
 SHOW_MS = 3000  # how long a result stays readable
 SHOW_MS_PER_CHARACTER = 60
+ANSWER_LINES = 12
 
 # state -> (word, background, text colour). Colour is never the only sign.
 STATES = {
@@ -35,7 +37,7 @@ def clock(seconds: float) -> str:
 
 
 def reading_ms(text: str) -> int:
-    return max(SHOW_MS, SHOW_MS_PER_CHARACTER * len(text))
+    return max(SHOW_MS, SHOW_MS_PER_CHARACTER * len(text), win_style.message_ms())
 
 
 class Panel(Window):
@@ -144,8 +146,8 @@ class Panel(Window):
         self._message.configure(fg=BAD if state == "failed" else TEXT)
         self._fill(self._goal, s.goal if s.goal != word else "")
         self._fill(self._step, s.step)
-        self._fill(self._message, message if message.rstrip(".") != word else "", lines=4)
-        self._fill(self._note, self._info, lines=4)
+        self._fill(self._message, message if message.rstrip(".") != word else "", lines=ANSWER_LINES)
+        self._fill(self._note, self._info, lines=ANSWER_LINES)
         self._fill(self._problem, "\n".join(e for e in self._errors if e != message), lines=10)
 
         facts = f"{s.model}\nClaude calls today: {s.calls_today}".strip() if state else ""

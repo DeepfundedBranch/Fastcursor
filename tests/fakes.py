@@ -89,6 +89,7 @@ class FakeDesktop(FakeSurface):
         self.held, self.kept, self.tray = False, "", ""
         self.recording = None
         self.closed = False
+        self.said, self.reader, self.voice_until, self.beeps = [], False, 0.0, 0
 
     def start(self): ...
 
@@ -200,7 +201,22 @@ class FakeDesktop(FakeSurface):
         return self.held
 
     def show_tray(self, tooltip, menu):
-        self.tray = tooltip
+        self.tray, self.menu = tooltip, menu
+
+    def say(self, text):
+        self.said.append(text)
+
+    def hush(self):
+        self.said.append("")
+
+    def beep(self):
+        self.beeps += 1
+
+    def spoke_until(self):
+        return self.voice_until
+
+    def screen_reader(self):
+        return self.reader
 
     def start_recording(self, on_event, browser):
         self.recording = on_event
@@ -268,6 +284,7 @@ class FakeUI:
         self.notes: list[str] = []
         self.statuses: list[Status] = []
         self.marks: list[Mark] = []
+        self.places: list[Rect] = []
 
     def confirm(self, question, detail="", saving=False):
         self.asked.append(("confirm", question, detail))
@@ -285,6 +302,9 @@ class FakeUI:
 
     def mark(self, mark):
         self.marks.append(mark)
+
+    def numbers(self, places):
+        self.places = list(places)
 
     def unmark(self, notes=True):
         self.marks = [] if notes else [m for m in self.marks if not m.rect]

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import sys
 import tomllib
 from dataclasses import dataclass, field, fields
@@ -65,6 +67,24 @@ stop_hotkey = "ctrl+alt+end"
 # Empty means no voice commands.
 voice_hotkey = "ctrl+shift+space"
 
+# true: speak without any key. Say the wake word first: "computer, open notepad". The sound stays on this computer, and
+# words without the wake word are forgotten at once. The microphone is on all the time. false: only with the keys.
+hands_free = true
+
+# One or more words for this, separated by commas. Choose something that you rarely say: "hey claude, jarvis".
+wake_word = "computer"
+
+# A pause of this many seconds ends a command without keys. Take 1.5 or 2 if you speak slowly.
+speech_pause = 0.8
+
+# Read questions, answers and errors aloud. "auto": after a spoken command, and always while a screen reader runs.
+# "on": always. "off": never.
+read_aloud = "auto"
+
+# Size of the text in fastcursor's own windows, in percent, from 100 to 225. 0: the same as in Windows
+# (Settings, Accessibility, Text size).
+text_size = 0
+
 # Full path of claude.exe. Empty means: search PATH, then use the copy inside the Agent SDK.
 claude_path = ""
 
@@ -75,7 +95,7 @@ chrome_path = ""
 quiet_ms = 50
 settle_limit_ms = 2000
 
-# Pause when the mouse moves this many pixels during a command.
+# Pause when the mouse moves this many pixels during a command. 0: never pause, for a head mouse or eye tracker.
 mouse_pause_px = 12
 
 # true: the mouse pointer moves visibly to every target and clicks there. Slower, but you see what happens.
@@ -97,6 +117,11 @@ class Settings:
     hotkey: str = "ctrl+shift+space"
     stop_hotkey: str = "ctrl+alt+end"
     voice_hotkey: str = "ctrl+shift+space"
+    hands_free: bool = True
+    wake_word: str = "computer"
+    speech_pause: float = 0.8
+    read_aloud: str = "auto"
+    text_size: int = 0
     claude_path: str = ""
     chrome_path: str = ""
     quiet_ms: int = 50
@@ -104,6 +129,14 @@ class Settings:
     mouse_pause_px: int = 12
     visible_mouse: bool = False
     games: frozenset[str] = field(default_factory=frozenset)
+
+    def change(self, name: str, value: bool | int | str) -> None:
+        """Change one setting now and in the file. The rest of the file, with all comments, stays as it is."""
+        setattr(self, name, value)
+        path = self.data_dir / SETTINGS_FILE
+        text, line = path.read_text(encoding="utf-8-sig"), f"{name} = {json.dumps(value)}"
+        text, found = re.subn(rf"(?m)^[ \t]*{name}[ \t]*=[^\r\n]*", lambda _: line, text, count=1)
+        path.write_text(text if found else f"{line}\n{text}", encoding="utf-8")
 
     @property
     def one_hotkey(self) -> bool:
@@ -147,6 +180,15 @@ def parse_games(text: str) -> frozenset[str]:
     return frozenset(line for line in lines if line)
 
 
+def _with_new_settings(text: str) -> str:
+    """The file of an older version gets the settings that came later, each with its explanation."""
+    for part in DEFAULT_SETTINGS.split("\n\n"):
+        names = re.findall(r"(?m)^(\w+) =", part)
+        if names and not any(re.search(rf"(?m)^[ \t#]*{name}[ \t]*=", text) for name in names):
+            text = f"{text.rstrip()}\n\n{part.strip()}\n"
+    return text
+
+
 def load(data_dir: Path | None = None) -> Settings:
     """Read the settings. Creates the folder and the two editable files on first use."""
     data_dir = Path(data_dir or default_data_dir())
@@ -157,11 +199,10 @@ def load(data_dir: Path | None = None) -> Settings:
 
     path = data_dir / SETTINGS_FILE
     text = path.read_text(encoding="utf-8-sig")
-    if _OLD_VOICE in text:
-        text = text.replace(_OLD_VOICE, _NEW_VOICE)
-        path.write_text(text, encoding="utf-8")
+    new = _with_new_settings(text.replace(_OLD_VOICE, _NEW_VOICE))
     try:
-        raw = tomllib.loads(text)
+        raw = tomllib.loads(text)  # the text of the user first, so that a message names the right line
+        raw = tomllib.loads(new)
     except tomllib.TOMLDecodeError as e:
         raise FastcursorError(f"{path} is not valid: {e}") from e
     settings = Settings(data_dir=data_dir)
@@ -169,8 +210,11 @@ def load(data_dir: Path | None = None) -> Settings:
     for key, value in raw.items():
         if key not in allowed:
             raise FastcursorError(f"{path}: unknown setting {key!r}")
-        if type(value) is not type(getattr(settings, key)):
-            raise FastcursorError(f"{path}: {key} must be a {type(getattr(settings, key)).__name__}")
+        kind = type(getattr(settings, key))
+        if type(value) is int and kind is float:
+            value = float(value)
+        if type(value) is not kind:
+            raise FastcursorError(f"{path}: {key} must be a {kind.__name__}")
         setattr(settings, key, value)
     for key in ("hotkey", "stop_hotkey", "voice_hotkey"):
         try:
@@ -178,5 +222,15 @@ def load(data_dir: Path | None = None) -> Settings:
                 keys.parse(getattr(settings, key))
         except ValueError as e:
             raise FastcursorError(f"{path}: {key}: {e}") from None
+    if settings.hands_free and not re.search(r"\w", settings.wake_word):
+        raise FastcursorError(f"{path}: wake_word: without a key, every command needs a word in front of it")
+    if not 0.3 <= settings.speech_pause <= 5:
+        raise FastcursorError(f"{path}: speech_pause must be from 0.3 to 5 seconds")
+    if settings.read_aloud not in ("auto", "on", "off"):
+        raise FastcursorError(f'{path}: read_aloud must be "auto", "on" or "off"')
+    if settings.text_size and not 100 <= settings.text_size <= 225:
+        raise FastcursorError(f"{path}: text_size must be 0, or from 100 to 225")
+    if new != text:
+        path.write_text(new, encoding="utf-8")
     settings.games = parse_games((data_dir / GAMES_FILE).read_text(encoding="utf-8-sig"))
     return settings

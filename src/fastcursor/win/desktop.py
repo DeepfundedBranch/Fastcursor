@@ -12,7 +12,7 @@ from typing import Any
 from ..errors import ActionFailed, Blocked, NotAnswering, TargetNotFound
 from ..interfaces import PICTURE_SIDE, Browser
 from ..model import WINDOWS, AppEntry, Element, Monitor, RecordedEvent, Target, WindowInfo
-from . import apps, processes, screen, windows
+from . import apps, processes, screen, speech, windows
 from . import input as user_input
 from .message_thread import MessageThread
 from .recorder import Recorder
@@ -40,6 +40,7 @@ class WindowsDesktop:
         self._apps: Future[list[AppEntry]] | None = None
         self._thread = MessageThread()
         self._settle = SettleWatcher(self._thread)
+        self._speaker = speech.Speaker()
         self._recorder = Recorder(self._element_at, self._focused_text, self.foreground)
         self._asked: set[int] = set()  # browser windows that had time to describe their page
         self._no_page: set[int] = set()  # those where it did not help
@@ -61,6 +62,7 @@ class WindowsDesktop:
             last_first.callback(self._settle.end)
             last_first.callback(user_input.let_go)
             last_first.callback(self._recorder.stop)
+            last_first.callback(self._speaker.close)
 
     def begin_command(self) -> None:
         # The form that saves a route can still be open and in front. Keys and text must not go into it.
@@ -394,6 +396,23 @@ class WindowsDesktop:
     def monitors(self) -> list[Monitor]:
         return screen.monitors()
 
+    # The voice of Windows
+
+    def say(self, text: str) -> None:
+        self._speaker.say(text)
+
+    def hush(self) -> None:
+        self._speaker.hush()
+
+    def beep(self) -> None:
+        speech.beep()
+
+    def spoke_until(self) -> float:
+        return self._speaker.until()
+
+    def screen_reader(self) -> bool:
+        return processes.screen_reader()
+
     # Hotkeys, tray, recording
 
     def add_hotkey(self, keys: str, callback: Callable[[], None]) -> None:
@@ -405,7 +424,7 @@ class WindowsDesktop:
     def is_held(self, keys: str, any_key: bool = False) -> bool:
         return user_input.is_held(keys, any_key)
 
-    def show_tray(self, tooltip: str, menu: list[tuple[str, Callable[[], None]]]) -> None:
+    def show_tray(self, tooltip: str, menu: list[tuple[str | Callable[[], str], Callable[[], None]]]) -> None:
         self._thread.show_tray(tooltip, menu)
 
     def start_recording(self, on_event: Callable[[RecordedEvent], None], browser: Browser | None) -> None:

@@ -18,6 +18,8 @@ TEXT, MUTED = "#ffffff", "#c5c5c5"
 ACCENT, GOOD, WARNING, BAD = "#4cc2ff", "#6ccb5f", "#fce100", "#ff99a4"  # readable on BACKGROUND, and under BLACK
 BLACK, RED = "#000000", "#c42b1c"
 
+LARGEST = 700, 560  # width and height of the largest window at 100 %
+
 FAMILIES = ("Segoe UI Variable Text", "Segoe UI", "DejaVu Sans")
 
 
@@ -65,10 +67,17 @@ class Fonts:
 
     def __init__(self, root: tk.Tk):
         self._root = root
+        self.larger = 1.0  # the size of the text that the user wants, times the scaling of the monitor
         self._made: dict[tuple[int, bool], tkfont.Font] = {}
         # Tk answers with another family when it does not have the one it was asked for.
         found = (f for f in FAMILIES if root.tk.call("font", "actual", (f, 12), "-family").casefold() == f.casefold())
         self._family = next(found, "TkDefaultFont")
+
+    def monitor_at(self, x: int, y: int) -> tuple[Rect, float]:
+        """Work area and scale of the monitor at, or nearest to, a screen point. The largest window still fits."""
+        area, scale = win_style.monitor_at(self._root, x, y)
+        most = min(area.width / LARGEST[0], area.height / LARGEST[1])
+        return area, max(scale, min(scale * self.larger, most))
 
     def get(self, pixels: int, bold: bool = False) -> tkfont.Font:
         key = pixels, bold
@@ -116,7 +125,7 @@ class Window:
 
     def adapt(self, x: int, y: int) -> Rect:
         """Fit the contents to the monitor at a screen point. Returns its work area."""
-        area, scale = win_style.monitor_at(self.top, x, y)
+        area, scale = self._fonts.monitor_at(x, y)
         if scale != self.scale:
             self.scale = scale
             self.rebuild()

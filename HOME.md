@@ -32,7 +32,7 @@ About 10 minutes, plus the time for a download of 650 MB. Do not use an administ
 - `-Vault` is a folder inside your Obsidian vault for the routes. The vault must exist, the folder is created. Without
   `-Vault`, routes go to `D:\fastcursor\data\routes`.
 - `-Dir C:\fastcursor` installs to another place. The default is `D:\fastcursor`.
-- `-Autostart` starts fastcursor with Windows.
+- `-Autostart` starts fastcursor with Windows. Together with hands-free use, no key is needed after the login.
 - `-NoVoice` leaves out the speech model for voice commands. It is a download of 650 MB and needs about 0.8 GB of RAM.
 
 The script ends with `fastcursor doctor`. Correct every line marked **PROBLEM** and check again:
@@ -45,8 +45,8 @@ D:\fastcursor\venv\Scripts\fastcursor.exe doctor
 
 1. Start **fastcursor** from the Start menu. It has no window, only a tray icon. If it cannot start, a message tells you
    why. The first start reads from the hard disk and takes longer. After that everything stays in RAM.
-2. Hold **Ctrl+Shift+Space**, wait for the blue sign "Listening", say "open notepad" and release the keys.
-3. Tap **Ctrl+Shift+Space** briefly, type `open notepad` and press Enter.
+2. Say **"computer, open notepad"**. No key is needed. The microphone is on from now on, see "Without hands" below.
+3. Tap **Ctrl+Shift+Space** briefly. The command box opens. Type `open notepad` and press Enter, or just speak.
 4. Type or say `open chrome`. This opens the **dedicated Chrome profile**. Log in to the websites you want to use there.
 5. Measure your PC. Leave this Chrome open on a website that you often use, then run
    `D:\fastcursor\venv\Scripts\fastcursor.exe bench` and do not touch the mouse or keyboard. It opens a small window and
@@ -57,13 +57,19 @@ D:\fastcursor\venv\Scripts\fastcursor.exe doctor
 
 | You want to | Do this |
 |---|---|
-| Speak a command | Hold Ctrl+Shift+Space, speak, release |
-| Type a command | Tap Ctrl+Shift+Space (shorter than 0.3 seconds) |
-| Control a running command | Hold Ctrl+Shift+Space and say `stop`, `pause` or `continue` |
+| Speak a command | Say `computer` and the command. Or hold Ctrl+Shift+Space, speak, release |
+| Type a command | Tap Ctrl+Shift+Space (shorter than 0.3 seconds). You can also speak now, without `computer` |
+| Control a running command | `computer, pause`, `computer, continue`, and `stop` also without `computer` |
+| Answer a question | `computer, yes` or `no`. In a list: `computer, two` or `cancel` |
+| Click without a mouse | `show numbers`, then for example `5`, `double click 5` or `right click 5`. `hide numbers` ends it |
+| Get help | `help` or `what can I say` |
+| Hear the answers | `read aloud on`, `read aloud off` |
+| Larger text | `bigger text`, `smaller text`, `normal text`. In programs: `zoom in`, `zoom out`, `magnifier` |
+| End the open microphone | `computer, stop listening`, or the tray menu. `hands free on` or the tray menu starts it again |
 | Drag with the mouse | `drag report to archive`, `drag volume to 70%` or `drag map left 200` (pixels) |
 | Let Claude draw | `draw a house with a tree in paint`. Answer the question with Yes once |
 | Let Claude show you something | `show me where to change the brush size`, `circle the export button` |
-| See the mouse work | Put `visible_mouse = true` in `D:\fastcursor\data\settings.toml` (add the line if it is missing), then restart fastcursor |
+| See the mouse work | `visible mouse on`, `visible mouse off` |
 | Stop at once | Ctrl+Alt+End, or Stop in the panel |
 | Pause | Move the mouse, or Pause in the panel. Continue with Resume |
 | Ask for a plan first | Start the command with `think` |
@@ -73,10 +79,43 @@ D:\fastcursor\venv\Scripts\fastcursor.exe doctor
 Examples: `open spotify`, `switch to chrome`, `scroll down 5`, `press ctrl+s`, `go to youtube.com`,
 `search lo-fi beats on youtube` (after you saved such a route).
 
-Voice commands are in English only. The sound stays on your PC and is not stored. Only the text goes to Claude, when no built-in command and no route fits. Questions, for example
-before something is deleted, need a click or a key.
+Voice commands are in English only. The sound stays on your PC and is not stored. Only the text goes to Claude, when no
+built-in command and no route fits.
 
-Normally fastcursor presses buttons directly, and the pointer stays where it is. With `visible_mouse = true` the pointer
+### Without hands
+
+- **The microphone is always on.** fastcursor listens for the word "computer" at the start of a sentence. Everything else
+  that it hears is forgotten at once, and nothing of it leaves your PC. Windows shows a microphone sign near the clock.
+  To turn it off for good, say `computer, stop listening` or use the tray menu. Holding the keys still works then.
+- **How to speak:** say "computer", go on without waiting, and stop. A pause of 0.8 seconds ends the command. You can also
+  say "computer", wait for the blue sign "Listening", and then speak within 8 seconds.
+- **You speak slowly or with pauses:** set `speech_pause = 1.5` in `settings.toml`, or up to 5.
+- **"computer" does not suit you:** change `wake_word`, for example to `"hey claude"`. Several are possible, with commas.
+- **A film or another person** near the microphone can also say "computer". `stop` always helps, and risky actions still
+  ask. "Yes" without "computer" confirms nothing. But a voice that says "computer, yes" at the right moment does, because
+  fastcursor cannot tell voices apart. A headset or a rare wake word makes this less likely.
+- **Bluetooth headsets** sound worse while their microphone is on, because Windows switches them to telephone quality. Use
+  another microphone, or turn hands-free off.
+- **Commands from Claude** can be kept with `computer, save this command`. Then they work without Claude.
+- While a game fills the screen, nothing is recognised.
+- **Long texts:** fastcursor types one spoken sentence at a time and has no commands for corrections. For dictation, the
+  Voice Access of Windows 11 is better (Settings, Accessibility, Speech). Use only one of the two at a time, because both
+  would hear every command.
+
+**Read aloud.** After a spoken command, questions, answers and errors are also spoken, with the offline voice of Windows.
+While a screen reader such as NVDA or Narrator runs, this is always so. `stop` ends the reading. As long as a text is
+read, only `stop` and `no` count, because the microphone also hears that voice. Any other command ends the reading. Say it
+a second time then.
+
+**Easier to see and read.** The text size follows Windows (Settings, Accessibility, Text size). Messages stay at least as
+long as Windows says under Settings, Accessibility, Visual effects, "Dismiss notifications after this amount of time".
+
+**Head mouse, eye tracker or shaking hands:** set `mouse_pause_px = 0` in `settings.toml`. Otherwise every small movement
+of the pointer pauses a command. Stop then works by voice, with the hotkey and in the panel.
+
+### Mouse, pictures, drawing
+
+Normally fastcursor presses buttons directly, and the pointer stays where it is. With `visible mouse on` the pointer
 moves to each target and clicks there, which takes 0.1 to 0.2 seconds longer. Dragging always uses the real pointer. Both
 elements must be visible in the same window. If you move the mouse or press Stop in the middle, the pointer goes back to
 the start before it lets go, so nothing is dropped in a wrong place.
@@ -104,10 +143,11 @@ anti-cheat**, one process name per line.
 
 Everything is in `D:\fastcursor\data`: `settings.toml` (hotkeys, vault, waiting times), `protected_games.txt`, `logs`
 (time of every step, never the typed text) and `chrome-profile` and
-`speech-model-en`. Restart fastcursor after a change of the settings.
+`speech-model-en`. Restart fastcursor after a change of the file. An update adds new settings to it and keeps yours.
 
 - **Update:** quit fastcursor, run `git pull` in `D:\fastcursor-source` and run `install.ps1` again. Your data and settings
   stay, also without `-Vault`.
+- **Start with Windows:** run `install.ps1` again with `-Autostart`.
 - **No automatic start any more:** press Win+R, type `shell:startup` and delete the shortcut `fastcursor`.
 - **Remove:** quit fastcursor, delete `D:\fastcursor` and the shortcut `fastcursor` in `shell:programs` (and in
   `shell:startup`).
@@ -124,6 +164,8 @@ Run `fastcursor doctor` first (see 2). It changes nothing.
 | "This window runs with administrator rights" | fastcursor does not act in such a window. This is intended |
 | Holding Ctrl+Shift+Space only opens the command box | `doctor` tells whether the speech model and a microphone are there |
 | "The microphone gave no sound" | Windows Settings, Privacy & security, Microphone: allow desktop apps. Then System, Sound: choose the input |
+| "computer" is not heard | Speak it as the first word. `doctor` shows which microphone is used. Try `hey computer`, or another `wake_word` |
+| Commands end too early | Set `speech_pause` to `1.5` or `2` in `settings.toml` |
 | You want another key for speaking | Change `voice_hotkey` in `settings.toml`, for example to `f9`, or to `""` for no voice |
 | Claude is not called | `doctor` checks the login, paid credentials and the plan limit |
 | A click goes to the wrong place | Compare the lines "Scaling" and "Monitor" of `doctor` with the Windows display settings |
