@@ -145,6 +145,17 @@ def chain(pointer):
     return names
 
 
+def patient(read):
+    begin = time.perf_counter()
+    while True:
+        try:
+            return read()
+        except Exception as e:
+            print(f"      {type(e).__name__} after {ms(begin)}", flush=True)
+            if time.perf_counter() - begin > 20:
+                raise
+
+
 def tell(pointer):
     get = pointer.GetCurrentPropertyValue
     return (get(30003), get(30005), "aria", get(30101), "dialog", get(30174), "local", get(30004), "legacy role", get(30095), "properties", get(30102))
@@ -156,16 +167,25 @@ PAGE2 = """<button onclick="setTimeout(()=>say('confirm '+confirm('Delete all fi
 <button onclick="r.hidden=false;y.focus()">Role</button><div id=r role=dialog aria-label="Role box" hidden><p>Remove Anna?</p><button id=y onclick="r.hidden=true">Fine</button></div>"""
 PAGE = PAGE.replace("<script>", PAGE2 + "<script>")
 desktop.press("f5")
-time.sleep(2)
+begin = time.perf_counter()
+while time.perf_counter() - begin < 12:
+    s = time.perf_counter()
+    try:
+        state = f"{len(uia.elements(window, desktop._layers(window), False))} elements"
+    except Exception as e:
+        state = type(e).__name__
+    if float(ms(s)[:-3]) > 150 or "elements" not in state:
+        print(f"   reload, at {ms(begin)}: {state} (read {ms(s)})", flush=True)
+    time.sleep(0.05)
 for name, button in (("Ask", "OK"), ("Confirm", "OK"), ("Html", "Yes"), ("Role", "Fine")):
     act(name, "button", name, desktop.click, "nothing")
-    focus = desktop.focused()
+    focus = patient(desktop.focused)
     print("   focused", focus and (focus.role, focus.name, repr(focus.dialog), repr(focus.submits)))
     pointer = focus and focus.handle
     while pointer:
         print("        ", tell(pointer))
         pointer = uia._walker.GetParentElement(pointer)
-    for e in desktop.elements():
+    for e in patient(desktop.elements):
         if e.name in (button, "Cancel") or "?" in e.name:
             print("      ", e.role, repr(e.name), "dialog", repr(e.dialog), "submits", repr(e.submits))
     act(button, "button", button, desktop.click, "nothing")
