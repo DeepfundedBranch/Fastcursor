@@ -79,6 +79,12 @@ _APP_ALIASES = {
     "explorer": "file explorer",
     "cmd": "command prompt",
 }
+# "open youtube" means the website, unless an app has this name.
+_SITES = {
+    "youtube": "youtube.com", "gmail": "mail.google.com", "google": "google.com", "google maps": "google.com/maps",
+    "github": "github.com", "reddit": "reddit.com", "wikipedia": "wikipedia.org", "twitch": "twitch.tv",
+    "netflix": "netflix.com", "chatgpt": "chatgpt.com", "claude": "claude.ai", "twitter": "x.com",
+}  # fmt: skip
 _STRONG = 82  # fuzz.ratio: one typo in a word of six letters
 
 _DOMAIN = re.compile(r"(?:[\w-]+\.)+([^\W\d_]{2,})((?::\d+)?(?:[/?#]\S*)?)")
@@ -140,11 +146,11 @@ def _open(m: re.Match, desktop: Desktop, browser: Browser | None) -> Direct | No
     # An app such as Battle.net can have the name of a domain. Only its exact name wins over the address.
     if app := find_app(m[1], desktop.apps(), exact=bool(url)):
         return _direct(Step("open_app", text=app))
-    return _direct(Step("navigate", text=url)) if url else None
+    return _go_to(m, desktop, browser)
 
 
 def _go_to(m: re.Match, desktop: Desktop, browser: Browser | None) -> Direct | None:
-    url = _url(m[1])
+    url = _url(m[1]) or _url(_SITES.get(m[1].casefold(), ""))
     return _direct(Step("navigate", text=url)) if url else None
 
 

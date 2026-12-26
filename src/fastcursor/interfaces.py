@@ -148,6 +148,9 @@ class Desktop(Surface, Protocol):
     def add_hotkey(self, keys: str, callback: Callable[[], None]) -> None:
         """RegisterHotKey. Raises FastcursorError when another program owns the keys."""
 
+    def is_held(self, keys: str) -> bool:
+        """True while the last key of the hotkey is down. No hook."""
+
     def show_tray(self, tooltip: str, menu: list[tuple[str, Callable[[], None]]]) -> None: ...
 
     def start_recording(self, on_event: Callable[[RecordedEvent], None], browser: Browser | None) -> None:

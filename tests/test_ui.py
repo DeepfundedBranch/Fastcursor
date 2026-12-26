@@ -427,6 +427,16 @@ def test_the_recording_sign(run):
     run(body)
 
 
+def test_the_listening_sign(run):
+    def body(rig):
+        rig.ui.set_listening(True)
+        assert rig.texts(rig.ui._listening) == ["● Listening"]
+        rig.ui.set_listening(False)
+        assert not rig.texts(rig.ui._listening)
+
+    run(body)
+
+
 # Questions
 
 

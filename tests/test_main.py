@@ -10,7 +10,7 @@ import pytest
 
 import fastcursor
 from fastcursor import __main__ as cli
-from fastcursor import app, bench, doctor
+from fastcursor import app, bench, doctor, voice
 from fastcursor.app import SingleInstance
 from fastcursor.errors import FastcursorError
 
@@ -111,6 +111,16 @@ def test_doctor_and_bench_return_their_exit_code(monkeypatch):
     assert [cli.main([c]) for c in ("doctor", "bench")] == [1, 0]
     assert cli.main(["bench", "--no-claude"]) == 0
     assert seen == [True, False]
+
+
+def test_get_voice(monkeypatch, data, capsys):
+    folders = []
+    monkeypatch.setattr(voice, "installed", lambda folder: folder in folders)
+    monkeypatch.setattr(voice, "download", Mock(side_effect=OSError("no connection")))
+    assert cli.main(["get-voice"]) == 1 and "The download failed: no connection" in capsys.readouterr().err
+    monkeypatch.setattr(voice, "download", folders.append)
+    assert cli.main(["get-voice"]) == cli.main(["get-voice"]) == 0
+    assert folders == [data / "speech-model"] and "ready" in capsys.readouterr().out
 
 
 def test_as_a_real_command():

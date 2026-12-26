@@ -22,9 +22,13 @@ from .router import Router
 from .stats import RouteStats
 from .steplog import StepLog
 from .vault import RouteStore
+from .voice import Voice
 
 RECORD = {"record", "record route", "record a route", "start recording"}
 QUIT = {"quit fastcursor", "exit fastcursor", "close fastcursor"}
+# What the voice key can do while a command runs.
+STOP, PAUSE, RESUME = {"stop", "stop it", "cancel"}, {"pause"}, {"continue", "resume", "go on"}
+STILL_RUNNING = "A command is still running. Stop it first."
 EXIT_LIMIT_S = 3.0  # a hung program must not keep fastcursor alive next to a game
 
 
@@ -53,10 +57,15 @@ class SingleInstance:
 
 
 class App:
-    """`ui` needs the UI protocol plus show_box, set_recording, mainloop and close (see ui/tk_ui.py)."""
+    """`ui` needs the UI protocol plus show_box, set_recording, set_listening, mainloop and close (see ui/tk_ui.py)."""
 
-    def __init__(self, settings: Settings, desktop: Desktop, browser: Browser, backend: Backend | None, usage, make_ui):
+    def __init__(
+        self, settings: Settings, desktop: Desktop, browser: Browser, backend: Backend | None, usage, make_ui,
+        voice: Voice | None = None,
+    ):  # fmt: skip
         self.settings, self.desktop, self.browser, self.backend, self.usage = settings, desktop, browser, backend, usage
+        self.voice = voice if voice and settings.voice_hotkey and voice.available() else None
+        self._listening = threading.Lock()
         self.control = RunControl()
         self.log = StepLog(settings.log_dir)
         self.store = RouteStore(settings.routes_dir)
@@ -93,8 +102,11 @@ class App:
         self._worker.start()
         self.desktop.add_hotkey(self.settings.hotkey, self.open_box)
         self.desktop.add_hotkey(self.settings.stop_hotkey, self.stop)
+        if self.voice:
+            self._start_voice()
         self.desktop.show_tray(
-            f"fastcursor ({self.settings.hotkey})",
+            f"fastcursor ({self.settings.hotkey})"
+            + (f", speak with {self.settings.voice_hotkey}" if self.voice else ""),
             [
                 ("Command box", self.open_box),
                 ("Record a route", self.start_recording),
@@ -143,12 +155,16 @@ class App:
 
     def open_box(self) -> None:
         if self._busy.is_set():  # the box would take the focus from the program that the command works in
-            self.ui.notify("A command is still running. Stop it first.", error=True)
+            self.ui.notify(STILL_RUNNING, error=True)
             return
+        self._get_ready()
+        self.ui.show_box()
+
+    def _get_ready(self) -> None:
+        """While the user types or speaks."""
         if self.backend:
             self.backend.warm()  # does nothing when a session is ready
         self._find_chrome()
-        self.ui.show_box()
 
     def _find_chrome(self) -> None:
         """The dedicated Chrome stays open when fastcursor ends. Without a connection it is a window like any other."""
@@ -179,7 +195,7 @@ class App:
         elif self._events is not None:
             self.ui.notify("Stop the recording first.", error=True)
         elif self._busy.is_set():
-            self.ui.notify("A command is still running. Stop it first.", error=True)
+            self.ui.notify(STILL_RUNNING, error=True)
         else:
             self._busy.set()
             self._work.put(command)
@@ -196,6 +212,58 @@ class App:
                 self.ui.notify(f"Unexpected error: {type(e).__name__}: {e}", error=True)
             finally:
                 self._busy.clear()
+
+    # Voice
+
+    def _start_voice(self) -> None:
+        try:
+            self.desktop.add_hotkey(self.settings.voice_hotkey, self.listen)
+        except FastcursorError as e:  # everything else works without it
+            self.voice = None
+            self.ui.notify(f"No voice commands: {e} Change voice_hotkey in settings.toml.", error=True)
+            return
+        self.voice.load()
+
+    def listen(self) -> None:
+        """The voice key went down. The thread of the hotkeys must stay free for Stop."""
+        if self._events is not None:
+            self.ui.notify("Stop the recording first.", error=True)
+        elif not self.desktop.fullscreen_game() and self._listening.acquire(blocking=False):
+            threading.Thread(target=self._listen, name="listen", daemon=True).start()
+
+    def _listen(self) -> None:
+        def held() -> bool:
+            return self.desktop.is_held(self.settings.voice_hotkey) and not self._closing.locked()
+
+        try:
+            if not self._busy.is_set():
+                self._get_ready()
+            command = self.voice.listen(held, self.ui.set_listening)
+        except FastcursorError as e:
+            self.ui.notify(str(e), error=True)
+        except Exception as e:  # a bug here must not end the app
+            self.log.event("crash", error=f"{type(e).__name__}: {e}")
+            self.ui.notify(f"Unexpected error: {type(e).__name__}: {e}", error=True)
+        else:
+            if not self._closing.locked():
+                self._spoken(command)
+        finally:
+            self._listening.release()
+
+    def _spoken(self, command: str) -> None:
+        said = command.casefold()
+        if said in STOP:
+            self.stop()
+        elif self._busy.is_set() and said in PAUSE:
+            self.control.pause()
+        elif self._busy.is_set() and said in RESUME:
+            self.control.resume()
+        elif self._busy.is_set():
+            self.ui.notify(
+                f'"{command}" was not started. Say "stop", "pause" or "continue" while a command runs.', error=True
+            )
+        else:
+            self.submit(command)
 
     # Recording
 
@@ -232,7 +300,8 @@ class App:
 
     def _save_recording(self, events: list[RecordedEvent]) -> None:
         # The recorder sees our own hotkeys too. A route that ends with Stop would stop itself.
-        own = {keys.normal(self.settings.hotkey), keys.normal(self.settings.stop_hotkey)}
+        hotkeys = (self.settings.hotkey, self.settings.stop_hotkey, self.settings.voice_hotkey)
+        own = {keys.normal(hotkey) for hotkey in hotkeys if hotkey}
         events = [e for e in events if not (e.kind == "key" and e.keys in own)]
         draft = recording.draft(events)
         # The recorder sends an empty text event when it cannot read a field.
@@ -252,9 +321,11 @@ def build(settings: Settings) -> App:
     from .claude.sdk_backend import SdkBackend
     from .claude.usage import Usage
     from .ui.tk_ui import TkUI
+    from .voice import Recognizer
     from .win import create_desktop
 
     desktop = create_desktop()
     usage = Usage(settings.usage_file)
     browser = Chrome(settings.chrome_profile, settings.chrome_path)
-    return App(settings, desktop, browser, SdkBackend(settings, usage), usage, TkUI)
+    voice = Voice(Recognizer(settings.speech_model))
+    return App(settings, desktop, browser, SdkBackend(settings, usage), usage, TkUI, voice)

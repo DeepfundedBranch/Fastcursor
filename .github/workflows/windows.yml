@@ -16,6 +16,7 @@ jobs:
     timeout-minutes: 20
     env:
       PYTHONUTF8: "1"
+      FASTCURSOR_TEST_SPEECH_MODEL: D:\speech\speech-model
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -24,6 +25,10 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - run: pip install -e .[dev]
+      - name: Speech model
+        run: python -m fastcursor get-voice
+        env:
+          FASTCURSOR_DATA: D:\speech
       - name: Tests
         run: python -m pytest -v -ra --tb=short --durations=15 -o console_output_style=classic
       # PowerShell 5.1, as on a normal PC, and folder names with a space and an apostrophe.

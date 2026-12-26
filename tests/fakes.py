@@ -84,6 +84,7 @@ class FakeDesktop(FakeSurface):
         self.elevated = False
         self.moved = False
         self.hotkeys: dict[str, object] = {}
+        self.held, self.tray = False, ""
         self.recording = None
         self.closed = False
 
@@ -145,7 +146,11 @@ class FakeDesktop(FakeSurface):
     def add_hotkey(self, keys, callback):
         self.hotkeys[keys] = callback
 
-    def show_tray(self, tooltip, menu): ...
+    def is_held(self, keys):
+        return self.held
+
+    def show_tray(self, tooltip, menu):
+        self.tray = tooltip
 
     def start_recording(self, on_event, browser):
         self.recording = on_event

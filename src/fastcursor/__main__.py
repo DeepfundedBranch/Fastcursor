@@ -1,4 +1,4 @@
-"""Command line: fastcursor [run | doctor | bench]."""
+"""Command line: fastcursor [run | doctor | bench | get-voice]."""
 
 from __future__ import annotations
 
@@ -16,13 +16,14 @@ LOCK_FILE = "fastcursor.lock"
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="fastcursor", description="Control Windows from typed commands.")
+    parser = argparse.ArgumentParser(prog="fastcursor", description="Control Windows from spoken or typed commands.")
     parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command")
     commands.add_parser("run", help="start in the tray (default)")
     commands.add_parser("doctor", help="check permissions, scaling, Chrome and the Claude login")
     bench = commands.add_parser("bench", help="measure this computer")
     bench.add_argument("--no-claude", action="store_true", help="skip the one Claude call")
+    commands.add_parser("get-voice", help="download the speech model for voice commands (660 MB)")
     args = parser.parse_args(argv)
     if sys.stdout:
         sys.stdout.reconfigure(errors="replace")  # a window title can hold characters that a pipe cannot take
@@ -36,6 +37,8 @@ def main(argv: list[str] | None = None) -> int:
             from .bench import run_bench
 
             return run_bench(settings, claude=not args.no_claude)
+        if args.command == "get-voice":
+            return _get_voice(settings)
         return _run(settings)
     except FastcursorError as e:
         _show_error(str(e))
@@ -61,6 +64,19 @@ def _run(settings: Settings) -> int:
     finally:
         lock.release()
     _end_now()
+    return 0
+
+
+def _get_voice(settings: Settings) -> int:
+    from .voice import download, installed
+
+    if not installed(settings.speech_model):
+        print(f"Downloading the speech model to {settings.speech_model} (660 MB)")
+        try:
+            download(settings.speech_model)
+        except OSError as e:  # no connection, or no space
+            raise FastcursorError(f"The download failed: {e}") from e
+    print("The speech model is ready.")
     return 0
 
 

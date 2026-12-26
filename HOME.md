@@ -1,6 +1,6 @@
 # Set up fastcursor on your PC
 
-About 10 minutes. Do not use an administrator window for any step: its title bar begins with
+About 10 minutes, plus the time for a download of 660 MB. Do not use an administrator window for any step: its title bar begins with
 "Administrator".
 
 ## 1. Before you start
@@ -33,6 +33,7 @@ About 10 minutes. Do not use an administrator window for any step: its title bar
   `-Vault`, routes go to `D:\fastcursor\data\routes`.
 - `-Dir C:\fastcursor` installs to another place. The default is `D:\fastcursor`.
 - `-Autostart` starts fastcursor with Windows.
+- `-NoVoice` leaves out the speech model for voice commands. It is a download of 660 MB and needs about 0.8 GB of RAM.
 
 The script ends with `fastcursor doctor`. Correct every line marked **PROBLEM** and check again:
 
@@ -45,8 +46,9 @@ D:\fastcursor\venv\Scripts\fastcursor.exe doctor
 1. Start **fastcursor** from the Start menu. It has no window, only a tray icon. If it cannot start, a message tells you
    why. The first start reads from the hard disk and takes longer. After that everything stays in RAM.
 2. Press **Ctrl+Shift+Space**, type `open notepad` and press Enter.
-3. Type `open chrome`. This opens the **dedicated Chrome profile**. Log in to the websites you want to use there.
-4. Measure your PC. Leave this Chrome open on a website that you often use, then run
+3. Hold **F9**, wait for the blue sign "Listening", say "open notepad" and release the key.
+4. Type or say `open chrome`. This opens the **dedicated Chrome profile**. Log in to the websites you want to use there.
+5. Measure your PC. Leave this Chrome open on a website that you often use, then run
    `D:\fastcursor\venv\Scripts\fastcursor.exe bench` and do not touch the mouse or keyboard. It opens a small window and
    Notepad for a moment, reads the page in Chrome and makes one Claude call (`--no-claude` skips it). The numbers are only
    true for this PC.
@@ -55,7 +57,9 @@ D:\fastcursor\venv\Scripts\fastcursor.exe doctor
 
 | You want to | Do this |
 |---|---|
-| Give a command | Ctrl+Shift+Space |
+| Type a command | Ctrl+Shift+Space |
+| Speak a command | Hold F9, speak, release |
+| Control a running command | Hold F9 and say `stop`, `pause` or `continue` |
 | Stop at once | Ctrl+Alt+End, or Stop in the panel |
 | Pause | Move the mouse, or Pause in the panel. Continue with Resume |
 | Ask for a plan first | Start the command with `think` |
@@ -64,6 +68,10 @@ D:\fastcursor\venv\Scripts\fastcursor.exe doctor
 
 Examples: `open spotify`, `switch to chrome`, `scroll down 5`, `press ctrl+s`, `go to youtube.com`,
 `search lo-fi beats on youtube` (after you saved such a route).
+
+Voice understands English and 24 other European languages, but the built-in commands are English. The sound stays on your
+PC and is not stored. Only the text goes to Claude, when no built-in command and no route fits. Questions, for example
+before something is deleted, need a click or a key.
 
 Routes are Markdown files that you can edit in Obsidian. The format is in [docs/ROUTES.md](docs/ROUTES.md).
 
@@ -76,7 +84,8 @@ anti-cheat**, one process name per line.
 ## 6. Settings and files
 
 Everything is in `D:\fastcursor\data`: `settings.toml` (hotkeys, vault, waiting times), `protected_games.txt`, `logs`
-(time of every step, never the typed text) and `chrome-profile`. Restart fastcursor after a change of the settings.
+(time of every step, never the typed text) and `chrome-profile` and
+`speech-model`. Restart fastcursor after a change of the settings.
 
 - **Update:** quit fastcursor, run `git pull` in `D:\fastcursor-source` and run `install.ps1` again. Your data and settings
   stay, also without `-Vault`.
@@ -90,9 +99,12 @@ Run `fastcursor doctor` first (see 2). It changes nothing.
 
 | Problem | Reason and solution |
 |---|---|
-| "Another program already uses the hotkey" | Change `hotkey` or `stop_hotkey` in `settings.toml` |
+| "Another program already uses the hotkey" | Change `hotkey`, `stop_hotkey` or `voice_hotkey` in `settings.toml` |
 | "... is running, so fastcursor does not start" | A protected program runs, for example the Riot Client in the background. Close it |
 | "fastcursor already runs" | Look for its icon in the tray, also behind the small arrow |
 | "This window runs with administrator rights" | fastcursor does not act in such a window. This is intended |
+| F9 does nothing | `doctor` tells whether the speech model and a microphone are there |
+| "The microphone gave no sound" | Windows Settings, Privacy & security, Microphone: allow desktop apps. Then System, Sound: choose the input |
+| Another program needs F9 | Change `voice_hotkey` in `settings.toml`, for example to `f8`, or to `""` for no voice |
 | Claude is not called | `doctor` checks the login, paid credentials and the plan limit |
 | A click goes to the wrong place | Compare the lines "Scaling" and "Monitor" of `doctor` with the Windows display settings |

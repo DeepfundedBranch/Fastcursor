@@ -109,7 +109,7 @@ def test_everything_is_measured_and_closed(run, screen):
                  "Chrome: read a page", "Chrome: settle", "Claude: start", "Claude: one call"):  # fmt: skip
         assert line in out
     assert "The numbers are only true for this computer." in out and "1 elements in notepad.exe" in out
-    assert "fake-haiku, 1 calls today" in out
+    assert "fake-haiku, 1 calls today" in out and "Voice: not measured" in out
     assert desktop.windows() == [TERMINAL]
     assert Chrome.last.ended == "quit"
     assert desktop.log.count(("key", bench.KEY)) == bench.ROUNDS

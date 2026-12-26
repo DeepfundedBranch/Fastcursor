@@ -21,6 +21,7 @@ KEY = "f24"  # no program uses it. Shift would open the question about Sticky Ke
 KEY_LIMIT_MS = 1000
 WINDOW_LIMIT_S = 10
 NOTEPAD = "notepad.exe"
+SPOKEN = "scroll down three times"
 
 
 def _measure(fn: Callable[[], object], rounds: int = ROUNDS) -> list[float]:
@@ -117,6 +118,23 @@ def _bench_chrome(settings: Settings) -> None:
         chrome.close() if was_running else chrome.quit()
 
 
+def _bench_voice(settings: Settings) -> None:
+    """Windows itself says a command into a file. The microphone is not used."""
+    from .voice import Recognizer, installed
+
+    if not installed(settings.speech_model):
+        print("Voice: not measured, because the speech model is missing")
+        return
+    from .win.speech import speak
+
+    recognizer = Recognizer(settings.speech_model)
+    sound = speak(SPOKEN)
+    start = time.perf_counter()
+    heard = recognizer.text(sound)
+    _report("Voice: load the model", [(time.perf_counter() - start) * 1000], "once, when fastcursor starts")
+    _report("Voice: sound to text", _measure(lambda: recognizer.text(sound)), f'"{SPOKEN}" -> "{heard}"')
+
+
 class _TimedUsage(Usage):
     """The backend counts a call at the moment it sends it. Before that, Claude Code starts."""
 
@@ -171,6 +189,7 @@ def run_bench(settings: Settings, claude: bool = True, make_desktop: Callable[[]
         with ThreadPoolExecutor(1) as worker:
             attempt("Windows", worker.submit(_bench_windows, desktop).result)
             attempt("Chrome", worker.submit(_bench_chrome, settings).result)
+            attempt("Voice", worker.submit(_bench_voice, settings).result)
             if claude:
                 attempt("Claude", worker.submit(_bench_claude, settings).result)
     finally:

@@ -179,6 +179,11 @@ def resolve(keys: str) -> tuple[tuple[str, ...], int]:
     return tuple(m for m in key_names.MODIFIERS if m in mods or state & _LAYOUT_STATE.get(m, 0)), code & 0xFF
 
 
+def is_held(keys: str) -> bool:
+    """True while the last key of the shortcut is physically down."""
+    return bool(GetAsyncKeyState(resolve(keys)[1]) & 0x8000)
+
+
 def _key(vk: int, up: bool = False) -> INPUT:
     flags = (_KEY_EXTENDED if vk in _EXTENDED else 0) | (_KEY_UP if up else 0)
     return INPUT(type=_KEYBOARD, ki=KEYBDINPUT(vk, MapVirtualKeyW(vk, 0), flags, 0, 0))

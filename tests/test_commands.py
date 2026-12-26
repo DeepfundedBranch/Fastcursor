@@ -59,6 +59,8 @@ def test_open_app(command, app):
     ("command", "url"),
     [
         ("open youtube.com", "https://youtube.com"),
+        ("Open YouTube", "https://youtube.com"),
+        ("go to gmail", "https://mail.google.com"),
         ("go to github.com/Foo/Bar?q=1#Top", "https://github.com/Foo/Bar?q=1#Top"),
         ("open HTTP://localhost:3000/x", "http://localhost:3000/x"),
         ("go to the example.co.uk:8080.", "https://example.co.uk:8080"),
@@ -84,7 +86,6 @@ def test_navigate(command, url):
         "open javascript:alert(1)",
         "open file:///c:/x",
         "open https://",
-        "go to youtube",
         "go to work",
         "switch to photoshop",
         "scroll down 0",

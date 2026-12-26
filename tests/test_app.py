@@ -18,12 +18,16 @@ class ShellUI(FakeUI):
     def __init__(self, **kw):
         super().__init__(**kw)
         self.boxes, self.recording, self.closed = 0, False, threading.Event()
+        self.listening = []
 
     def show_box(self):
         self.boxes += 1
 
     def set_recording(self, on, on_stop):
         self.recording = on
+
+    def set_listening(self, on):
+        self.listening.append(on)
 
     def mainloop(self):
         self.closed.wait(10)
@@ -43,11 +47,13 @@ def wait_for(condition, limit=5):
 def make(tmp_path):
     apps = []
 
-    def _make(backend=None, ui=None, **desktop):
+    def _make(backend=None, ui=None, voice=None, **desktop):
         settings = config.load(tmp_path / "data")
         ui = ui or ShellUI()
         desk = FakeDesktop(**desktop)
-        app = App(settings, desk, FakeBrowser(), backend or FakeBackend(), Usage(settings.usage_file), lambda *a: ui)
+        app = App(
+            settings, desk, FakeBrowser(), backend or FakeBackend(), Usage(settings.usage_file), lambda *a: ui, voice
+        )
         app.browser.connected = False
         apps.append(app)
         return app
@@ -222,3 +228,110 @@ def test_only_one_instance(tmp_path):
         SingleInstance(tmp_path / "lock")
     first.release()
     SingleInstance(tmp_path / "lock").release()
+
+
+class FakeVoice:
+    """Hears `says` when the key comes up."""
+
+    def __init__(self, says="", there=True):
+        self.says, self.there, self.loaded = says, there, 0
+
+    def available(self):
+        return self.there
+
+    def load(self):
+        self.loaded += 1
+
+    def listen(self, held, show):
+        show(True)
+        while held():
+            time.sleep(0.001)
+        show(False)
+        if isinstance(self.says, Exception):
+            raise self.says
+        return self.says
+
+
+def hold_and_speak(app, says):
+    app.voice.says = says
+    app.desktop.held = True
+    app.desktop.hotkeys["f9"]()
+    wait_for(lambda: app.ui.listening[-1:] == [True])
+    app.desktop.held = False
+    wait_for(lambda: not app._listening.locked())
+    assert app.ui.listening[-1] is False
+
+
+def test_a_spoken_command_runs(make):
+    app = make(voice=FakeVoice(), apps=[AppEntry("Notepad", "notepad")])
+    app.start()
+    assert app.voice.loaded == 1 and "f9" in app.desktop.tray
+    warmed = app.backend.warmed
+    hold_and_speak(app, "Open Notepad")
+    wait_for(lambda: ("launch", "Notepad") in app.desktop.log)
+    assert app.backend.warmed == warmed + 1  # while the user spoke
+
+
+def test_the_voice_key_controls_a_running_command(make):
+    app = make(voice=FakeVoice())
+    app.start()
+    app._busy.set()
+    hold_and_speak(app, "Pause")
+    assert app.control.paused
+    hold_and_speak(app, "Continue")
+    assert not app.control.paused
+    hold_and_speak(app, "Open Notepad")
+    assert "was not started" in app.ui.notes[-1] and app._work.empty()
+    hold_and_speak(app, "Stop")
+    assert app.control.stopped
+
+
+def test_a_voice_problem_is_shown(make):
+    app = make(voice=FakeVoice())
+    app.start()
+    hold_and_speak(app, FastcursorError("No words were recognised."))
+    hold_and_speak(app, ValueError("a bug"))
+    assert app.ui.notes[-2:] == ["No words were recognised.", "Unexpected error: ValueError: a bug"]
+
+
+def test_no_microphone_during_a_recording_or_a_game(make):
+    app = make(voice=FakeVoice())
+    app.start()
+    app.start_recording()
+    app.desktop.hotkeys["f9"]()
+    app.stop_recording()
+    app.desktop.d3d_fullscreen = True
+    app.desktop.hotkeys["f9"]()
+    assert app.ui.listening == [] and "Stop the recording first." in app.ui.notes
+
+
+def test_closing_ends_listening(make):
+    app = make(voice=FakeVoice("open notepad"))
+    app.start()
+    app.desktop.held = True
+    app.desktop.hotkeys["f9"]()
+    wait_for(lambda: app.ui.listening == [True])
+    app.close()
+    wait_for(lambda: app.ui.listening == [True, False])
+    wait_for(lambda: not app._listening.locked())
+    assert not app._busy.is_set()
+
+
+def test_without_the_model_the_voice_key_stays_free(make):
+    app = make(voice=FakeVoice(there=False))
+    app.start()
+    assert "f9" not in app.desktop.hotkeys
+
+
+def test_a_taken_voice_key_is_no_reason_not_to_start(make):
+    app = make(voice=FakeVoice())
+    add = app.desktop.add_hotkey
+
+    def refuse(keys, callback):
+        if keys == "f9":
+            raise FastcursorError("Another program already uses the hotkey f9.")
+        add(keys, callback)
+
+    app.desktop.add_hotkey = refuse
+    app.start()
+    assert "voice_hotkey" in app.ui.notes[-1] and app.settings.hotkey in app.desktop.hotkeys

@@ -83,6 +83,22 @@ Written while building, without asking. Each one can be changed.
   skips password fields completely.
 - A saved route gets the same safety questions as Claude. A route file cannot turn them off.
 
+## Voice
+
+- **Speech recognition runs on the PC**, with NVIDIA Parakeet v3 on the processor. It is free, no sound leaves the PC, and
+  it needs no key. A command of 2 seconds took about 0.15 s on a cloud computer with 4 processors. An online
+  service would get the sound and usually needs a paid key.
+- **Hold a key to speak** (F9). The microphone runs only while the key is down, and a sign shows it. fastcursor never
+  listens in the background, so a video or another person cannot give a command. No hook is needed: the hotkey tells when
+  the key goes down, and then its state is read every 10 ms.
+- Recording goes on until the sound from the moment of the release has arrived, at most 0.5 s. Otherwise the last word
+  would be cut.
+- **While a command runs**, only "stop", "pause" and "continue" work by voice. Safety questions cannot be answered by
+  voice, because a word that is not understood correctly could confirm a deletion.
+- The words are not written to the log.
+- The model files have a fixed revision, and no Hugging Face login is read.
+- "open youtube" and a few other names open the website, unless an app has this name.
+
 ## Matching and safety
 
 - A fuzzy match runs directly only when every important word is there, nothing is left over, all values are filled and it

@@ -333,6 +333,9 @@ class WindowsDesktop:
     def add_hotkey(self, keys: str, callback: Callable[[], None]) -> None:
         self._thread.add_hotkey(keys, callback)
 
+    def is_held(self, keys: str) -> bool:
+        return user_input.is_held(keys)
+
     def show_tray(self, tooltip: str, menu: list[tuple[str, Callable[[], None]]]) -> None:
         self._thread.show_tray(tooltip, menu)
 

@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "fastcursor"
 version = "0.1.0"
-description = "Controls the Windows mouse and keyboard from typed commands. Personal use."
+description = "Controls the Windows mouse and keyboard from spoken or typed commands. Personal use."
 requires-python = ">=3.12"
 dependencies = [
   "rapidfuzz>=3.10",
@@ -14,6 +14,9 @@ dependencies = [
   "pillow>=11",
   "claude-agent-sdk>=0.2.200",
   "comtypes>=1.4.10; sys_platform == 'win32'",
+  "numpy>=2",
+  "onnx-asr[cpu,hub]>=0.13,<0.14",
+  "sounddevice>=0.5.5",
 ]
 
 [project.optional-dependencies]

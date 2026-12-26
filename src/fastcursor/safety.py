@@ -1,7 +1,7 @@
 """The rules that decide when to ask the user first and what never happens. Pure functions, no I/O.
 
 The rules look at what is on the screen now, never at what a route file or Claude says about it.
-So the same questions come for typed commands, saved routes and Claude.
+So the same questions come for spoken and typed commands, saved routes and Claude.
 """
 
 from __future__ import annotations
