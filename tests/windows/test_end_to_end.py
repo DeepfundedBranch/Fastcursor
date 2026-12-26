@@ -26,6 +26,7 @@ import pytest
 if __name__ == "__main__":  # started by AppProcess, without pytest and its paths
     sys.path[:0] = [str(Path(__file__).parents[1])]
 
+from conftest import until
 from fakes import FakeUI
 from test_chrome_end_to_end import ScriptedClaude, Site
 
@@ -211,7 +212,8 @@ class Player:
 
     def text(self) -> str:
         """What the editor in front holds."""
-        focused = self.desktop._focused_text()  # focused() leaves out long texts, because every key press asks it
+        # focused() leaves out long texts, because every key press asks it. A slow Notepad is asked again.
+        [focused] = until(lambda: (self.desktop._focused_text(),))
         return same_lines(focused.value) if focused else ""
 
     def wait_for_text(self, text: str) -> None:
