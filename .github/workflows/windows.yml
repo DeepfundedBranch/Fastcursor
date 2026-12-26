@@ -46,33 +46,11 @@ jobs:
           Get-Process SystemPropertiesPerformance -ErrorAction SilentlyContinue | Stop-Process -PassThru
           Get-CimInstance Win32_PageFileUsage | Format-List Name, AllocatedBaseSize, CurrentUsage
           Get-CimInstance Win32_OperatingSystem | Format-List TotalVisibleMemorySize, FreePhysicalMemory, FreeVirtualMemory
-      # Runners are slow for about a minute, four minutes after their start. This finds out why.
-      - name: Watch the load
-        shell: powershell
-        run: |
-          @'
-          while ($true) {
-            $busy = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | Where-Object Name -notin "_Total", "Idle"
-            $cpu = $busy | Sort-Object PercentProcessorTime -Descending | Select-Object -First 5
-            $io = $busy | Sort-Object IODataBytesPersec -Descending | Select-Object -First 3
-            $disk = (Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk -Filter "Name='_Total'").CurrentDiskQueueLength
-            $line = "{0:HH:mm:ss} queue {1} | {2} | {3}" -f (Get-Date), $disk,
-              (($cpu | ForEach-Object { "$($_.Name) $($_.PercentProcessorTime)%" }) -join ", "),
-              (($io | ForEach-Object { "$($_.Name) $([int]($_.IODataBytesPersec / 1MB))MB/s" }) -join ", ")
-            Add-Content D:\load.txt $line
-            Start-Sleep 5
-          }
-          '@ | Set-Content D:\load.ps1
-          Start-Process powershell "-ExecutionPolicy Bypass -File D:\load.ps1" -WindowStyle Hidden
       - name: Tests
         shell: bash
         env:
           ONLY: ${{ inputs.only }}
         run: python -m pytest -v -ra --tb=short --durations=15 -o console_output_style=classic $ONLY
-      - name: The load
-        if: always()
-        shell: powershell
-        run: Get-Content D:\load.txt
       # PowerShell 5.1, as on a normal PC, and folder names with a space and an apostrophe.
       - name: Install script
         if: always() && !inputs.only
