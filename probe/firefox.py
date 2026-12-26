@@ -145,56 +145,31 @@ def chain(pointer):
     return names
 
 
-act("type", "edit", "Name", lambda e: desktop.type_text("abc", e), "input abc")
-act("replace", "edit", "Name", lambda e: desktop.type_text("second", e, True), "input second")
-act("replace rich", "edit", "Message", lambda e: desktop.type_text("new text", e, True), "rich new text")
-for _ in range(2):
-    act("combobox", "combobox", "Color", desktop.click, "nothing")
-    time.sleep(0.4)
-    print("   popups", [(windows.class_name(h), windows.rect(h)) for h in windows.popups(window.handle)])
-    from ctypes import wintypes
+def tell(pointer):
+    get = pointer.GetCurrentPropertyValue
+    return (get(30003), get(30005), "aria", get(30101), "dialog", get(30174), "local", get(30004), "legacy role", get(30095), "properties", get(30102))
+
+
+from fastcursor.win import input as user_input
+PAGE2 = """<button onclick="setTimeout(()=>say('confirm '+confirm('Delete all files?')),0)">Confirm</button>
+<button onclick="d.showModal()">Html</button><dialog id=d aria-label="Html box"><p>Delete the account?</p><button onclick="d.close()">Yes</button></dialog>
+<button onclick="r.hidden=false;y.focus()">Role</button><div id=r role=dialog aria-label="Role box" hidden><p>Remove Anna?</p><button id=y onclick="r.hidden=true">Fine</button></div>"""
+PAGE = PAGE.replace("<script>", PAGE2 + "<script>")
+desktop.press("f5")
+time.sleep(2)
+for name, button in (("Ask", "OK"), ("Confirm", "OK"), ("Html", "Yes"), ("Role", "Fine")):
+    act(name, "button", name, desktop.click, "nothing")
+    focus = desktop.focused()
+    print("   focused", focus and (focus.role, focus.name, repr(focus.dialog), repr(focus.submits)))
+    pointer = focus and focus.handle
+    while pointer:
+        print("        ", tell(pointer))
+        pointer = uia._walker.GetParentElement(pointer)
     for e in desktop.elements():
-        if e.role != "listitem" or e.name not in ("Red", "Green"):
-            continue
-        x, y = e.rect.center
-        at = uia._api.ElementFromPoint(wintypes.POINT(x, y))
-        print("   item", e.name, e.rect, "obstacle", repr(desktop._obstacle(x, y)), "is_at", uia.is_at(e, x, y), "root", windows.class_name(windows.root_at(x, y)))
-        print("      at the point:", chain(at))
-        print("      the item:    ", chain(e.handle))
-    act("Green", "listitem", "Green", desktop.click, "color Green")
-    time.sleep(0.5)
-    print("   popups after", [(windows.class_name(h), windows.rect(h)) for h in windows.popups(window.handle)], log)
-    desktop.press("esc")
-    time.sleep(0.4)
-    log.clear()
-    e = desktop.find(Target(role="combobox", name="Color"))
-    print("   value now", e.value)
-    act("combobox by click", "combobox", "Color", desktop._real_click, "nothing")
-    green = desktop.find(Target(role="listitem", name="Red"))
-    if green:
-        x, y = green.rect.center
-        from fastcursor.win import input as user_input
-        user_input.click(x, y, "left", 1)
-        print("   raw click on Red:", heard("color Red"), log)
-    desktop.press("esc")
-act("alert", "button", "Ask", desktop.click, "nothing")
-time.sleep(1)
-front = desktop.foreground()
-print("   front", front, "popups", [windows.class_name(h) for h in windows.popups(front.handle)])
-for e in desktop.elements():
-    if e.rect.top > 84:
-        print("     ", e.role, repr(e.name), e.rect, repr(e.dialog), repr(e.submits), e.focused)
-focus = desktop.focused()
-print("   focused", focus)
-if focus:
-    print("   around it", [(p.CurrentControlType, p.CurrentName, p.CurrentIsDialog if hasattr(p, "CurrentIsDialog") else "?") for p in [focus.handle]], chain(focus.handle))
-act("OK", "button", "OK", desktop.click, "nothing")
-time.sleep(0.5)
-print("   alert gone", not any(e.name == "OK" for e in desktop.elements()))
-desktop.press("ctrl+t")
-time.sleep(1)
-begin = time.perf_counter()
-print("   new tab", len(desktop.elements()), ms(begin), windows.title(window.handle))
+        if e.name in (button, "Cancel") or "?" in e.name:
+            print("      ", e.role, repr(e.name), "dialog", repr(e.dialog), "submits", repr(e.submits))
+    act(button, "button", button, desktop.click, "nothing")
+    time.sleep(0.3)
 kill()
 sys.stdout.flush()
 os._exit(0)

@@ -541,7 +541,7 @@ class Uia:
             pattern = self._pattern(pointer.GetCachedPattern, "Value")
             if not pattern or pointer.GetCachedPropertyValue(_READ_ONLY):
                 return False
-            # A web page in Chromium shows the text but gets no input event, so the editor of Discord would send nothing.
+            # A web page in Chromium shows the text but gets no input event, so Discord would send nothing.
             # Firefox changes the text only after the call, so nobody knows whether it took it.
             if pointer.GetCachedPropertyValue(_FRAMEWORK) in ("Chrome", "Gecko"):
                 return False

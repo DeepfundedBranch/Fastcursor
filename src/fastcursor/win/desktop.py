@@ -39,7 +39,8 @@ class WindowsDesktop:
         self._thread = MessageThread()
         self._settle = SettleWatcher(self._thread)
         self._recorder = Recorder(self._element_at, self._focused_text, self.foreground)
-        self._no_page: set[int] = set()  # browser windows where waiting for the page did not help
+        self._asked: set[int] = set()  # browser windows that had time to describe their page
+        self._no_page: set[int] = set()  # those where it did not help
         self._closed = False
 
     # Life
@@ -98,6 +99,7 @@ class WindowsDesktop:
         found = self._read(window, max(wait, ANSWER_S))
         if not wait:
             return found
+        self._asked.add(window.handle)
         while not has_page(found) and window.handle not in self._no_page:
             if time.monotonic() > end:
                 self._no_page.add(window.handle)
@@ -122,6 +124,8 @@ class WindowsDesktop:
         window = self.foreground()
         if not window:
             return None
+        if window.handle not in self._asked and _page_wait(window):  # a route can be the first to ask for this page
+            self.elements()
         return self._in_dialog(
             self.uia.find(target, window, self._layers(window), windows.is_dialog(window.handle)), window
         )

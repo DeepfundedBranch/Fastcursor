@@ -613,11 +613,14 @@ def test_scroll_takes_the_largest_area(make, direction, amounts):
 # Putting it together
 
 
+CHROMIUM = "Chrome_WidgetWin_1"
+
+
 @pytest.fixture
 def pc(monkeypatch):
     """A WindowsDesktop with recorded input, one window in front and no Windows below it."""
     me = object.__new__(desktop.WindowsDesktop)
-    me.calls, me.fresh, me.top, me.chromium, me._no_page = [], None, WINDOW.handle, False, set()
+    me.calls, me.fresh, me.top, me.browser, me._asked, me._no_page = [], None, WINDOW.handle, "", set(), set()
     log = lambda name: lambda *a: me.calls.append((name, *a))  # noqa: E731
     fake = SimpleNamespace(
         refresh=lambda e: me.fresh or e, click=lambda e: "invoke", focus=lambda e: True, focused=lambda w: None,
@@ -631,7 +634,7 @@ def pc(monkeypatch):
     monkeypatch.setattr(desktop, "windows", SimpleNamespace(
         foreground=lambda: WINDOW, on_a_monitor=lambda x, y: x < 5000, popups=lambda h: [MENU],
         root_at=lambda x, y: me.top, title=lambda h: "Cover", rect=lambda h: FRAME, is_ours=lambda h: h == OURS,
-        class_name=lambda h: "Chrome_WidgetWin_1" if me.chromium else "Notepad", is_dialog=lambda h: False,
+        class_name=lambda h: me.browser or "Notepad", is_dialog=lambda h: False,
     ))  # fmt: skip
     me.fake = fake
     return me
@@ -707,7 +710,7 @@ def test_type_text(pc):
     assert [c[1] for c in pc.calls] == ["ctrl+home", "ctrl+shift+end", "delete", ""]
     pc.fake.set_value = lambda *a: True
     assert pc.type_text("new", field, replace=True) == "set_value"
-    pc.chromium = True  # a web page gets no input event from set_value
+    pc.browser = CHROMIUM  # a web page gets no input event from set_value
     assert pc.type_text("new", field, replace=True) == "send_input"
     pc.calls.clear()
     for target in (secret, field, None):  # the field itself, or whatever got the focus instead
@@ -761,7 +764,7 @@ def test_a_chromium_window_without_its_page_is_read_again(pc, monkeypatch):
     pc.fake.elements = lambda *a: reads.append(1) or next(answers)
     answers = iter([[title_bar], full])
     assert pc.elements() == [title_bar] and len(reads) == 1  # another kind of program
-    pc.chromium = True
+    pc.browser = CHROMIUM
     for _ in range(2):  # Chromium can stop describing the page, and then it takes time again
         answers = iter([[title_bar], empty, full])
         assert pc.elements() == full
@@ -772,3 +775,20 @@ def test_a_chromium_window_without_its_page_is_read_again(pc, monkeypatch):
     assert pc.elements() == empty and len(reads) == 1  # waiting did not help, so not again
     answers = iter([full, empty, full])
     assert pc.elements() == full == pc.elements()  # until it has a page again
+
+
+def test_the_first_search_waits_until_firefox_describes_its_page(pc):
+    button = element("button", "Play", (10, 100, 90, 130))
+    page = [element("document", "Site", (0, 30, 800, 600)), button]
+    answers = iter([NotAnswering("starts"), [], page])
+
+    def read(*_):
+        if isinstance(answer := next(answers), Exception):
+            raise answer
+        pc.found = button if answer is page else None
+        return answer
+
+    pc.fake.elements, pc.fake.find = read, lambda *_: pc.found
+    pc.browser = "MozillaWindowClass"
+    assert pc.find(Target("Play")) is button
+    assert pc.find(Target("Play")) is button  # does not read the whole window again
