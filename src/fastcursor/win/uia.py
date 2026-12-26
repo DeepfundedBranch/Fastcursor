@@ -266,7 +266,9 @@ class Uia:
         self._texts = self._all(self._visible, text)
         self._listed = self._all(self._visible, self._any(actionable, dialog))
         self._listed_or_text = self._all(self._visible, self._any(actionable, dialog, text))
-        self._dialog_parts = self._all(self._visible, self._any(text, self._is(_TYPE, CONTROL_TYPES["button"])))
+        question = self._all(self._is(_FRAMEWORK, _FIREFOX), self._is(_TYPE, CONTROL_TYPES["group"]))
+        button = self._is(_TYPE, CONTROL_TYPES["button"])
+        self._dialog_parts = self._all(self._visible, self._any(text, button, question))
         self._dialogs = self._api.CreateTreeWalker(dialog)
 
     def _cache_request(self, properties: Sequence[int], patterns: Sequence[str] = ()) -> Any:
@@ -382,7 +384,8 @@ class Uia:
         for e in parts:
             if not default and e.role == "button" and (e.handle.GetCachedPropertyValue(_STATE) or 0) & _STATE_DEFAULT:
                 default = e.name
-        return dialog_text(title, [e for e in parts if e.role == "text"]), default
+        buttons = {e.name for e in parts if e.role == "button"}  # Firefox repeats their names as groups
+        return dialog_text(title, [e for e in parts if e.role != "button" and e.name not in buttons]), default
 
     def focused(self, window: WindowInfo, text: bool = False) -> Element | None:
         """The element with the keyboard focus. Every key press asks for it, so it has long text only with `text`."""
