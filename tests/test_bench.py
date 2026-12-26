@@ -109,8 +109,11 @@ def test_everything_is_measured_and_closed(run, screen):
     desktop = Desktop()
     code, out = run(desktop)
     assert code == 0, out
-    for line in ("Input: key to window", "Windows: read a window", "Windows: settle", "Chrome: start",
-                 "Chrome: read a page", "Chrome: settle", "Claude: start", "Claude: one call"):  # fmt: skip
+    parts = (
+        "Input: key to window, Windows: read a window, Windows: picture of a window, Windows: settle, Chrome: start, "
+        "Chrome: read a page, Chrome: picture of a page, Chrome: settle, Claude: start, Claude: one call"
+    )
+    for line in parts.split(", "):
         assert line in out
     assert "The numbers are only true for this computer." in out and "1 elements in notepad.exe" in out
     assert "fake-haiku, 1 calls today" in out and "Voice: not measured" in out

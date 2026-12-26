@@ -19,7 +19,7 @@ Written while building, without asking. Each one can be changed.
 - **Thinking cannot be turned off** on Haiku 5.5, Sonnet 5.6 or Opus 5.6 (Claude Code model documentation).
   fastcursor uses the lowest effort level instead.
 - **Claude gets no tools at all in the SDK.** It answers with a few short lines such as `click 12` (at most 5 actions, or
-  20 when it has a picture), and the app parses them into its own click, type, scroll, key and draw actions. This is stricter than an allow list, because no shell or file
+  20 in a drawing), and the app parses them into its own click, type, scroll, key and draw actions. This is stricter than an allow list, because no shell or file
   tool exists in that session, and it saves one model call per batch, because no tool result has to be sent back.
 - **Three more verbs**: open an app, go to a web address, switch window. They are the app's own built-in actions and are
   much faster than letting Claude click through the Start menu. The same safety rules apply.
@@ -28,9 +28,16 @@ Written while building, without asking. Each one can be changed.
 - **Effort is low for all three models.** The Python SDK has no public way to change it in a running session.
 - **Calls stop at 99 %** of the 5-hour or 7-day limit when usage credits are not known to be off, and at once when a reply
   says that credits are in use.
-- **Screenshots** show the window in front. Claude gets one when it asks (`look`), when a program tells nothing about its
-  elements, after a step that failed, and for a plan. It gets a picture of every monitor only when it asks for that
-  (`look screen`). The panel says each time that a picture is sent.
+- **A screenshot of the window in front goes with every question.** You asked for this, for accuracy. The list of elements
+  still goes with it, because a click on a known element is safer than one at a point. The price is privacy and plan usage:
+  a picture of 1568 pixels costs up to about 1,800 tokens. `always_look = false` sends one only when Claude asks
+  (`look`), when a program tells nothing about its elements, after a step that failed, and for a plan. A picture of
+  every monitor comes only when Claude asks for that (`look screen`). The panel says each time that a picture is sent.
+- **At most 3 predicted steps.** Of the 5 lines in an answer, at most 3 may be keys, text into the focus, scrolling or
+  points. An element is looked up again right before a click, but a key goes wherever the focus is. Three are enough for
+  the common case: a shortcut, a text, Enter. A drawing may still have 20 lines, because it changes only the canvas.
+- **`look` waits up to 1.5 s for a change**, because Claude asks for it mostly when a program is still busy. The same
+  picture again would cost a whole call. A blinking cursor does not count as a change.
 - **Size:** 1568 pixels on the longer side for the fastest model, because a smaller picture is quicker. The two larger
   models come when the first one has failed, and get 2576 pixels, the most that Anthropic's documentation names. More
   pixels cost more of the plan and more time.
@@ -122,14 +129,15 @@ Written while building, without asking. Each one can be changed.
 - **The wake word is found by the same speech model**, not by a second one. This needs no more storage and allows any
   English word. Sound that is not louder than the room is not looked at. During longer talk without the wake word only the
   last 1.5 s are looked at, so a film costs little.
-- **The wake word counts at the start of a sentence only.** "My computer is slow" is no command. "Computer shops are
-  closed" would be one, so a rare word such as "hey claude" is safer in a room with much talk.
+- **The wake word is "Hey Jarvis"**, as you chose. "Jarvis" alone also counts, because the short "hey" is easily lost.
+  Spellings such as "Jervis" or "Jarwis" count too: the speech model writes names as it hears them.
+- **It counts at the start of a sentence only.** "I have seen Jarvis" is no command.
 - **Questions can be answered by voice.** This changes an earlier decision, because someone who cannot use a mouse or
   keyboard could not go on. "Yes" counts only with the wake word or the key, only as the whole sentence, only when it began
   after the question appeared, and not while the app reads aloud. "No", "cancel" and "stop" always count, because a wrong
   one does no harm.
-- **What the app reads aloud can never be a command.** Its own microphone hears it, and a page could contain "computer,
-  open ...". So meanwhile only "stop" and "no" count, and the wake word is taken out of every text before it is spoken.
+- **What the app reads aloud can never be a command.** Its own microphone hears it, and a page could contain "Hey
+  Jarvis, open ...". So meanwhile only "stop" and "no" count, and the wake word is taken out of every text before it is spoken.
   Any other command ends the reading, so it has to be said twice, but nobody has to wait for the end of a long answer.
 - The voice belongs to Windows and works offline. It gets every text as plain text: with its markup, a web page could play
   sound files.

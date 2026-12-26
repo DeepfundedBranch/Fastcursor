@@ -2,11 +2,13 @@ import queue
 import threading
 import time
 from contextlib import contextmanager
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 from fastcursor import ears
+from fastcursor.config import Settings
 from fastcursor.ears import FRAME_S, Ears, Room, WakeWord
 from fastcursor.errors import FastcursorError
 from fastcursor.voice import RATE
@@ -33,6 +35,28 @@ from fastcursor.voice import RATE
 )
 def test_the_wake_word(heard, command):
     assert WakeWord("computer, hey claude").after(heard) == command
+
+
+@pytest.mark.parametrize(
+    ("heard", "command"),
+    [
+        ("Hey Jarvis, open Notepad.", "open Notepad."),
+        ("Hey, Jarvis. Open Notepad.", "Open Notepad."),
+        ("Jarvis stop", "stop"),
+        ("Hi, Jarvis!", ""),
+        ("Hey Jervis, scroll down", "scroll down"),
+        ("Hey Jarwis scroll down", "scroll down"),
+        ("Hey, Charvis, yes", "yes"),
+        ("Travis is here.", None),
+        ("Service, please.", None),
+        ("I have seen Jarvis.", None),
+        ("Hey, open Notepad.", None),
+    ],
+)
+def test_the_wake_word_from_the_settings(heard, command):
+    wake = WakeWord(Settings(Path()).wake_word)
+    assert wake.after(heard) == command
+    assert command is None or wake.after(wake.without(heard)) is None
 
 
 def test_the_start_of_a_cut_text_is_no_start_of_a_sentence():

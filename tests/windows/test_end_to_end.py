@@ -450,40 +450,40 @@ def test_without_hands(tmp_path, play, picture):
 
     def story(p: Player) -> None:
         known = pids("notepad.exe")
-        room.say("computer, open notepad")
+        room.say("Hey Jarvis, open notepad")
         result = p.end(60)  # the model is still loading
         assert (result.outcome, result.error) == ("done", "") and pids("notepad.exe") - known
         p.notepad = winapi.GetForegroundWindow()
         room.say("open paint")  # not for us
-        room.say("computer, type hello world")
+        room.say("Hey Jarvis, type hello world")
         assert p.end().outcome == "done"
         p.wait_for_text("hello world")
 
-        room.say("computer, show numbers")
+        room.say("Hey Jarvis, show numbers")
         assert p.end().outcome == "done"
         wait_until(lambda: p.ui._numbers.layer.visible, "the numbers")
         time.sleep(0.3)
         picture("numbers", ImageGrab.grab())
         names = [e.name for e in p.app.router.numbers._elements]
         before = p.desktop.foreground().rect
-        room.say(f"computer, click {names.index('Maximize') + 1}")
+        room.say(f"Hey Jarvis, click {names.index('Maximize') + 1}")
         result = p.end()
         assert (result.outcome, result.error) == ("done", ""), names
         wait_until(lambda: p.desktop.foreground().rect.width > before.width, "a larger window")
-        room.say("computer, hide numbers")
+        room.say("Hey Jarvis, hide numbers")
         assert p.end().outcome == "done"
         wait_until(lambda: not p.ui._numbers.layer.visible, "no numbers")
 
         # Notepad asks whether to save. This answer can lose a text, so the app asks too.
-        room.say("computer, close window")
+        room.say("Hey Jarvis, close window")
         p.end()
         wait_until(lambda: any(e.name == "Don't Save" for e in p.desktop.elements()), "the question of Notepad")
-        room.say("computer, click don't save")
+        room.say("Hey Jarvis, click don't save")
         wait_until(lambda: p.front_is(p.ui._dialog), "the question of the app")
         time.sleep(0.5)  # it is drawn
         picture("question", ImageGrab.grab())
         room.say("yes")  # a voice in the room
-        room.say("computer, no")
+        room.say("Hey Jarvis, no")
         assert p.end().outcome == "declined"
         assert pids("notepad.exe") - known and p.app.backend.calls == []
 

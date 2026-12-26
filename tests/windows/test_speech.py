@@ -93,11 +93,11 @@ def test_the_microphone_of_this_computer(show):
 class Heard:
     """Ears without a microphone. hear() returns the commands in a sound, and measures the work for it."""
 
-    def __init__(self, recognizer, pause=0.8):
+    def __init__(self, recognizer, pause=0.8, wake="Hey Jarvis, Jarvis"):
         self.commands, self.seconds, self.checks = [], 0.0, 0
         self._recognizer = recognizer
         self.ears = Ears(
-            self._words, None, WakeWord("computer"), pause,
+            self._words, None, WakeWord(wake), pause,
             heard=lambda text, sure, _: self.commands.append((text, sure)), sign=lambda on: None, problem=print,
         )  # fmt: skip
         self.ears.close()  # no thread of its own
@@ -129,6 +129,7 @@ TALK = (
     "The weather will be warm on Friday. My computer is very slow today, and nobody knows why. "
     "The computer shop opens at nine. After the news there is a film about two brothers who buy an old boat. "
     "They sail along the coast, and they stop in every small town. "
+    "Travis works in the service department, and Jarvis is a name from a film. "
     "Some people say that the book was better, but many of them never read it to the end. "
 )
 
@@ -142,7 +143,7 @@ def test_the_wake_word_in_every_voice(recognizer, show, noise):
     good = 0
     for number in range(voices.Count):
         heard = Heard(recognizer)
-        for text, command in (("Computer, open notepad", "open notepad"), ("Hey computer, scroll down", "scroll down")):
+        for text, command in (("Hey Jarvis, open notepad", "open notepad"), ("Jarvis, scroll down", "scroll down")):
             found = heard.hear(quiet(1, noise), with_noise(speak(text, number), noise), quiet(1.2, noise))
             fits = [(voice.clean(t).casefold(), sure) for t, sure in found] == [(command, True)]
             good += fits
@@ -150,23 +151,35 @@ def test_the_wake_word_in_every_voice(recognizer, show, noise):
     assert good >= voices.Count  # half of them
 
 
+def test_how_the_name_is_written(recognizer, show):
+    """Windows cannot speak with an accent, so other spellings stand for it."""
+    wake, missed = WakeWord("Hey Jarvis, Jarvis"), []
+    for name in ("Hey Jarvis", "Jarvis", "Hi Jarvis", "Hey Jarviss", "Hey Jarwis", "Hay Jervis", "Hey Charvis"):
+        for number in (0, 1):
+            wrote = recognizer.words(speak(f"{name}, open notepad.", number))
+            show(f"voice {number}: {name!r} -> {wrote!r}")
+            if wake.after(wrote) is None:
+                missed.append((name, number, wrote))
+    assert not [m for m in missed if m[0] in ("Hey Jarvis", "Jarvis")] and len(missed) <= 3
+
+
 def test_talk_is_no_command_and_costs_little(recognizer, show):
     heard, talk = Heard(recognizer), speak(TALK)
     assert not [c for c in heard.hear(quiet(1), talk, quiet(1)) if c[1]]
     seconds = len(talk) / voice.RATE
     show(f"{seconds:.0f} s of talk: {heard.checks} looks, {heard.seconds:.2f} s of work, {heard.seconds / seconds:.1%}")
-    found = heard.hear(talk, speak("Computer, open notepad."), quiet(1.2))
+    found = heard.hear(talk, speak("Hey Jarvis, open notepad."), quiet(1.2))
     show(f"right after the talk: {found}")
 
 
 def test_the_wake_word_alone_and_then_the_command(recognizer):
-    found = Heard(recognizer).hear(quiet(1), speak("Computer."), quiet(1.5), speak("open paint"), quiet(1.2))
+    found = Heard(recognizer).hear(quiet(1), speak("Hey Jarvis."), quiet(1.5), speak("open paint"), quiet(1.2))
     assert [(voice.clean(t).casefold(), sure) for t, sure in found] == [("open paint", True)]
 
 
 @pytest.mark.parametrize("word", ["stop", "no", "yes", "twelve", "the second one"])
 def test_short_answers(recognizer, show, word):
-    [(text, sure)] = Heard(recognizer).hear(quiet(1), speak(f"computer, {word}"), quiet(1.2))
+    [(text, sure)] = Heard(recognizer).hear(quiet(1), speak(f"Hey Jarvis, {word}"), quiet(1.2))
     show(f"{word!r} -> {text!r}")
     text = own.simple(text)
     assert sure and (text == word or numbers.number(text) == 12 or numbers.place(text) == 1)

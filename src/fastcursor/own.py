@@ -15,6 +15,7 @@ _SWITCHES = {
     "hands free|handsfree|hands free mode|hands free listening": "hands_free",
     "read aloud|reading aloud|reading": "read_aloud",
     "visible mouse|visible mouse pointer": "visible_mouse",
+    "screenshots|pictures|always look": "always_look",
 }
 _PHRASES = {
     "start listening|keep listening": ("hands_free", True),
@@ -71,6 +72,12 @@ def _message(name: str, value: bool | str, settings: Settings) -> str:
         return f"Hands-free is off. Hold {settings.voice_hotkey} to speak, or turn it on again in the tray menu."
     if name == "read_aloud":
         return "Questions, answers and errors are read aloud." if value == "on" else "Nothing is read aloud."
+    if name == "always_look":
+        return (
+            "Claude sees the window in front with every question."
+            if value
+            else "Claude gets a picture only when needed."
+        )
     return "The mouse pointer moves visibly." if value else "Buttons are pressed directly again."
 
 

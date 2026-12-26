@@ -7,11 +7,15 @@ twice too, Opus writes one short plan and Sonnet carries it out. A command that 
 
 from __future__ import annotations
 
+import io
 import re
 import time
 from collections.abc import Sequence
 from urllib.parse import urlsplit
 
+from PIL import Image, ImageChops
+
+from ..config import Settings
 from ..errors import ActionFailed, Blocked, ClaudeUnavailable, Declined, FastcursorError, LimitReached, Stopped
 from ..interfaces import UI, Backend, Browser, Desktop, Surface
 from ..model import CHROME, Element, RunResult, Status, Step, StepResult, WindowInfo
@@ -26,6 +30,7 @@ MAX_DRAW_CALLS = 40  # once the user has allowed clicks and strokes in a window 
 MAX_FAILURES = 2  # per model
 MAX_WINDOW_CHANGES = 3  # in a row
 LOADING_LIMIT_S = 1.5
+CHANGE, FEW = 12, 4  # of 256 levels of grey, and of 64 x 64 parts of a picture
 
 # Websites that Claude may open without a question. Not whole domains: script.google.com runs anyone's programs.
 KNOWN_SITES = {"google.com", "youtube.com", "duckduckgo.com", "bing.com", "wikipedia.org", "en.wikipedia.org"}
@@ -52,10 +57,11 @@ class ClaudeAgent:
         usage: Usage,
         desktop: Desktop,
         browser: Browser,
+        settings: Settings,
         log: StepLog | None = None,
     ):
         self.backend, self.executor, self.ui, self.usage = backend, executor, ui, usage
-        self.desktop, self.browser, self.log = desktop, browser, log
+        self.desktop, self.browser, self.settings, self.log = desktop, browser, settings, log
 
     def run(self, goal: str, status: Status | None = None, done_steps: list[Step] | None = None) -> RunResult:
         """`done_steps` are the steps of a broken route that already worked. The result holds only new steps.
@@ -115,8 +121,11 @@ class _Conversation:
             text += "\n" + prompt.data("Already done", *(s.describe() for s in done_steps))
         if self.plan_first:
             text = self._plan(text)
-        wanted, last = "", None  # wanted: "" or "look" or "screens"
+        wanted, last, again = "", None, False  # wanted: "" or "look" or "screens"
         while True:
+            if again and last and last[2]:  # Claude waits for something, and saw a picture already
+                self._wait_for_change(last[2])
+            again = False
             surface, elements, screen, picture = self._look()
             images: list[bytes] = []
             if wanted == "screens":
@@ -124,13 +133,13 @@ class _Conversation:
                     self.agent.desktop.screen_pictures(SIDES[self.tier]),
                     f"{text}\n{prompt.SCREENS}".lstrip(),
                 )
-            elif self.window and (wanted or not elements):
+            elif self.window and (self.agent.settings.always_look or wanted or not elements):
                 images, text = [surface.screenshot(SIDES[self.tier])], f"{text}\n{prompt.SCREENSHOT}".lstrip()
             self.pictured = self.window if images and wanted != "screens" else None
             wanted = ""
             reply = self._ask(f"{text}\n{screen}", self.tier, images)
             try:
-                if last and last[:2] == (screen, reply) and last[2] in ([], images):
+                if last and last[:2] == (screen, reply) and _alike(last[2], images, exact=not elements):
                     wanted = "look"
                     raise prompt.BadReply("The screen did not change after these lines.")
                 last = (screen, reply, images)
@@ -153,6 +162,7 @@ class _Conversation:
                 text = self._failed(decision.message or "Claude sees no way.", "Try another way.")
             elif decision.end or decision.pointed:
                 wanted = decision.end or "look"
+                again = decision.end == "look" and not decision.actions
                 text = text if decision.actions else ""
 
     def _look(self) -> tuple[Surface, list[Element], str, prompt.Picture]:
@@ -171,6 +181,15 @@ class _Conversation:
             self.sites.add(_site(url))
         picture = prompt.Picture(title, app, surface.name, area)
         return surface, elements, prompt.screen(elements, app, title, url), picture
+
+    def _wait_for_change(self, seen: list[bytes]) -> None:
+        """A program that is still busy. Another picture of the same thing would cost a whole call."""
+        end = time.monotonic() + LOADING_LIMIT_S
+        while self.pictured and self.executor.check_front() and time.monotonic() < end:
+            self.executor.control.checkpoint()
+            if not _alike(seen, [self.executor.active().screenshot(SIDES[self.tier])], exact=False):
+                break
+            time.sleep(0.05)
 
     def _wait_for_data(self) -> None:
         """A page can be quiet while its search results are on the way. Reading it too early costs a whole call."""
@@ -309,6 +328,19 @@ class _Conversation:
             setattr(self.status, name, value)
         self.status.calls_today = self.agent.usage.calls_today
         self.agent.ui.status(self.status)
+
+
+def _alike(old: list[bytes], new: list[bytes], exact: bool) -> bool:
+    """Did nothing happen between these pictures? A cursor that blinks does not count, unless `exact`."""
+    if not old or old == new:
+        return True
+    if exact or len(old) != len(new):
+        return False
+    try:
+        small = [[Image.open(io.BytesIO(p)).convert("L").resize((64, 64)) for p in pictures] for pictures in (old, new)]
+    except OSError:
+        return False
+    return all(sum(ImageChops.difference(*pair).histogram()[CHANGE:]) <= FEW for pair in zip(*small, strict=True))
 
 
 def _site(url: str) -> str:

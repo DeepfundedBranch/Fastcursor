@@ -67,12 +67,12 @@ stop_hotkey = "ctrl+alt+end"
 # Empty means no voice commands.
 voice_hotkey = "ctrl+shift+space"
 
-# true: speak without any key. Say the wake word first: "computer, open notepad". The sound stays on this computer, and
-# words without the wake word are forgotten at once. The microphone is on all the time. false: only with the keys.
+# true: speak without any key. Say the wake word first: "Hey Jarvis, open notepad". The sound stays on this computer,
+# and words without the wake word are forgotten at once. The microphone is on all the time. false: only with the keys.
 hands_free = true
 
-# One or more words for this, separated by commas. Choose something that you rarely say: "hey claude, jarvis".
-wake_word = "computer"
+# One or more phrases for this, separated by commas. Choose something that you rarely say.
+wake_word = "Hey Jarvis, Jarvis"
 
 # A pause of this many seconds ends a command without keys. Take 1.5 or 2 if you speak slowly.
 speech_pause = 0.8
@@ -84,6 +84,10 @@ read_aloud = "auto"
 # Size of the text in fastcursor's own windows, in percent, from 100 to 225. 0: the same as in Windows
 # (Settings, Accessibility, Text size).
 text_size = 0
+
+# true: Claude gets a picture of the window in front with every question to it. It makes fewer mistakes, but everything
+# that this window shows goes to Anthropic, and each command uses more of your plan. false: only when it needs one.
+always_look = true
 
 # Full path of claude.exe. Empty means: search PATH, then use the copy inside the Agent SDK.
 claude_path = ""
@@ -108,6 +112,13 @@ _OLD_VOICE = """\
 voice_hotkey = "f9"
 """
 _NEW_VOICE = DEFAULT_SETTINGS[DEFAULT_SETTINGS.index("# Hold these keys") :].partition("\n\n")[0] + "\n"
+# And from the time when "computer" was the wake word. The comment makes sure that this happens only once.
+_OLD_WAKE = """\
+# One or more words for this, separated by commas. Choose something that you rarely say: "hey claude, jarvis".
+wake_word = "computer"
+"""
+_NEW_WAKE = DEFAULT_SETTINGS[DEFAULT_SETTINGS.index("# One or more phrases") :].partition("\n\n")[0] + "\n"
+_REPLACED = {_OLD_VOICE: _NEW_VOICE, _OLD_WAKE: _NEW_WAKE, '"computer, open notepad"': '"Hey Jarvis, open notepad"'}
 
 
 @dataclass(slots=True)
@@ -118,10 +129,11 @@ class Settings:
     stop_hotkey: str = "ctrl+alt+end"
     voice_hotkey: str = "ctrl+shift+space"
     hands_free: bool = True
-    wake_word: str = "computer"
+    wake_word: str = "Hey Jarvis, Jarvis"
     speech_pause: float = 0.8
     read_aloud: str = "auto"
     text_size: int = 0
+    always_look: bool = True
     claude_path: str = ""
     chrome_path: str = ""
     quiet_ms: int = 50
@@ -182,6 +194,8 @@ def parse_games(text: str) -> frozenset[str]:
 
 def _with_new_settings(text: str) -> str:
     """The file of an older version gets the settings that came later, each with its explanation."""
+    for old, new in _REPLACED.items():
+        text = text.replace(old, new)
     for part in DEFAULT_SETTINGS.split("\n\n"):
         names = re.findall(r"(?m)^(\w+) =", part)
         if names and not any(re.search(rf"(?m)^[ \t#]*{name}[ \t]*=", text) for name in names):
@@ -199,7 +213,7 @@ def load(data_dir: Path | None = None) -> Settings:
 
     path = data_dir / SETTINGS_FILE
     text = path.read_text(encoding="utf-8-sig")
-    new = _with_new_settings(text.replace(_OLD_VOICE, _NEW_VOICE))
+    new = _with_new_settings(text)
     try:
         raw = tomllib.loads(text)  # the text of the user first, so that a message names the right line
         raw = tomllib.loads(new)
