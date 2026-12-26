@@ -98,10 +98,14 @@ built-in command and no route fits.
   another microphone, or turn hands-free off.
 - **Commands from Claude** can be kept with `computer, save this command`. Then they work without Claude.
 - While a game fills the screen, nothing is recognised.
+- **Long texts:** fastcursor types one spoken sentence at a time and has no commands for corrections. For dictation, the
+  Voice Access of Windows 11 is better (Settings, Accessibility, Speech). Use only one of the two at a time, because both
+  would hear every command.
 
 **Read aloud.** After a spoken command, questions, answers and errors are also spoken, with the offline voice of Windows.
 While a screen reader such as NVDA or Narrator runs, this is always so. `stop` ends the reading. As long as a text is
-read, only `stop` and `no` count, because the microphone also hears that voice.
+read, only `stop` and `no` count, because the microphone also hears that voice. Any other command ends the reading. Say it
+a second time then.
 
 **Easier to see and read.** The text size follows Windows (Settings, Accessibility, Text size). Messages stay at least as
 long as Windows says under Settings, Accessibility, Visual effects, "Dismiss notifications after this amount of time".

@@ -9,6 +9,7 @@ from .config import Settings
 from .ears import WakeWord
 from .interfaces import UI, Desktop, RouteForm
 from .model import Mark, Status
+from .numbers import HINT
 
 MAX_DETAIL = 200  # characters of the text next to a question
 FINISHED = {"done": "Done.", "failed": "That did not work.", "stopped": "Stopped."}
@@ -74,7 +75,7 @@ class Aloud:
             self._desktop.hush()
         elif status.state in FINISHED:
             text = status.message or FINISHED[status.state]
-            short = text == FINISHED.get(status.state) and not self._always()  # the user sees that
-            if text != self._told and not short:
+            seen = (text == FINISHED[status.state] or text.startswith(HINT)) and not self._always()
+            if text != self._told and not seen:
                 self._told = text
                 self.say(text)

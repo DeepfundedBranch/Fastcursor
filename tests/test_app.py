@@ -492,7 +492,8 @@ def test_yes_does_not_count_while_the_app_itself_speaks(free):
 def test_a_page_that_is_read_aloud_gives_no_commands(free):
     free.desktop.voice_until = float("inf")
     free.ears.hear("Open Notepad.")
-    assert free._work.empty() and not free._busy.is_set() and "again after that" in free.ui.notes[-1]
+    assert free._work.empty() and not free._busy.is_set() and "again now" in free.ui.notes[-1]
+    assert free.desktop.said[-1] == ""  # the reading ends, so it is only one repetition
     free.desktop.voice_until = 0.0
     free.ears.hear("Open Notepad.")
     wait_for(lambda: ("launch", "Notepad") in free.desktop.log)

@@ -130,6 +130,7 @@ Written while building, without asking. Each one can be changed.
   one does no harm.
 - **What the app reads aloud can never be a command.** Its own microphone hears it, and a page could contain "computer,
   open ...". So meanwhile only "stop" and "no" count, and the wake word is taken out of every text before it is spoken.
+  Any other command ends the reading, so it has to be said twice, but nobody has to wait for the end of a long answer.
 - The voice belongs to Windows and works offline. It gets every text as plain text: with its markup, a web page could play
   sound files.
 - **After a spoken command the form for saving a route does not open.** It would stand in front of the next command. "Save

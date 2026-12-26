@@ -373,7 +373,8 @@ class App:
         if said in STOP:
             self.stop()
         elif not sure:
-            self.ui.notify(f'"{command}" does not count while a text is read aloud. Say it again after that.')
+            self.desktop.hush()
+            self.ui.notify(f'"{command}" did not count, because a text was read aloud. Say it again now.')
         elif self._busy.is_set() and said in PAUSE:
             self.control.pause()
         elif self._busy.is_set() and said in RESUME:

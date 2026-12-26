@@ -137,7 +137,7 @@ class Router:
             if not count:
                 self.numbers.hide()
                 raise FastcursorError("Nothing that can be clicked was found in this window.")
-            self._status.message = f"Say or type a number from 1 to {count}."
+            self._status.message = f"{numbers.HINT} {count}."
             return RunResult(True, "done")
         found = self.numbers.step(command)
         self.numbers.clear()

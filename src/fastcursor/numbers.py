@@ -23,6 +23,7 @@ log = logging.getLogger(__name__)
 
 SHOW = {"show numbers", "show the numbers", "numbers", "number everything", "numbers on"}
 HIDE = {"hide numbers", "hide the numbers", "no numbers", "numbers off", "remove numbers"}
+HINT = "Say or type a number from 1 to"
 MAX = 250
 MIN_SIDE = 4  # pixels
 

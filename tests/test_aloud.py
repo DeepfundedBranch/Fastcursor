@@ -44,6 +44,8 @@ def test_results(aloud):
     ui.status(Status(goal="b", state="running", started=2.0))
     ui.status(Status(goal="b", state="done", message="Done.", started=2.0))
     assert said(desktop) == ["It is Friday."]  # the user sees that it is done
+    ui.status(Status(goal="show numbers", state="done", message="Say or type a number from 1 to 9.", started=2.5))
+    assert said(desktop) == ["It is Friday."]  # an answer can follow at once
     settings.read_aloud = "on"
     ui.status(Status(goal="b", state="running", started=3.0))
     ui.status(Status(goal="b", state="failed", message="No such app.", started=3.0))
