@@ -317,7 +317,11 @@ def play(tmp_path, monkeypatch):
 
         left = threading.Event()
         started = time.perf_counter()
-        app.start(allow_elevated=True)
+        try:
+            app.start(allow_elevated=True)
+        except BaseException:
+            app.desktop.close()  # otherwise the hotkeys are missing in all other tests
+            raise
         facts.append(("Start of the app", (time.perf_counter() - started) * 1000))
         teller = threading.Thread(target=tell, name="story", daemon=True)
         threading.Thread(target=rescue, name="rescue", daemon=True).start()
@@ -365,7 +369,7 @@ class ForTyping(Voice):
     def load(self) -> None: ...
 
 
-@pytest.mark.parametrize("voice", [None, ForTyping(None)], ids=["typing", "tap"])
+@pytest.mark.parametrize("voice", [None, ForTyping(SimpleNamespace(words=lambda sound: ""))], ids=["typing", "tap"])
 def test_hotkey_opens_the_box_and_a_typed_command_opens_notepad(tmp_path, play, voice):
     def story(p: Player) -> None:
         start = time.perf_counter()
