@@ -1,11 +1,13 @@
 # Set up fastcursor on your PC
 
-About 10 minutes. Do not use an administrator window for any step.
+About 10 minutes. Do not use an administrator window for any step: its title bar begins with
+"Administrator".
 
 ## 1. Before you start
 
 1. Install **Python 3.12 or newer**, if it is missing: `winget install --id Python.Python.3.13 --scope user`
-2. Install **Chrome**, if it is missing.
+2. Install **Chrome**, if it is missing: `winget install -e --id Google.Chrome`. fastcursor uses it with a profile of its
+   own for commands on websites. Another browser can stay your normal one.
 3. Install **Claude Code** and log in with your Pro plan: run `claude` once in a terminal and follow the login.
 4. Open claude.ai, **Settings, Usage**, and turn **usage credits off**. This is the only complete protection against paid
    usage. fastcursor cannot check or change this setting.
@@ -13,11 +15,19 @@ About 10 minutes. Do not use an administrator window for any step.
 
 ## 2. Install
 
-Download or clone the repository, open PowerShell in its folder and run:
+1. Get the files. This needs Git (`winget install -e --id Git.Git`). The repository is private, so Git may ask for your
+   GitHub login in the browser. Use this folder name, because the app itself goes to `D:\fastcursor`:
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -Vault "D:\Obsidian\MyVault\fastcursor"
-```
+   ```powershell
+   git clone https://github.com/DeepfundedBranch/Fastcursor.git D:\fastcursor-source
+   cd D:\fastcursor-source
+   ```
+
+2. Install:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\install.ps1 -Vault "D:\Obsidian\MyVault\fastcursor"
+   ```
 
 - `-Vault` is a folder inside your Obsidian vault for the routes. The vault must exist, the folder is created. Without
   `-Vault`, routes go to `D:\fastcursor\data\routes`.
@@ -68,7 +78,7 @@ anti-cheat**, one process name per line.
 Everything is in `D:\fastcursor\data`: `settings.toml` (hotkeys, vault, waiting times), `protected_games.txt`, `logs`
 (time of every step, never the typed text) and `chrome-profile`. Restart fastcursor after a change of the settings.
 
-- **Update:** quit fastcursor, get the new version of the repository and run `install.ps1` again. Your data and settings
+- **Update:** quit fastcursor, run `git pull` in `D:\fastcursor-source` and run `install.ps1` again. Your data and settings
   stay, also without `-Vault`.
 - **No automatic start any more:** press Win+R, type `shell:startup` and delete the shortcut `fastcursor`.
 - **Remove:** quit fastcursor, delete `D:\fastcursor` and the shortcut `fastcursor` in `shell:programs` (and in
