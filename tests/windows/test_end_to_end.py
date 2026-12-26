@@ -24,7 +24,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from PIL import Image, ImageGrab
+from PIL import Image, ImageChops, ImageGrab
 
 if __name__ == "__main__":  # started by AppProcess, without pytest and its paths
     sys.path[:0] = [str(Path(__file__).parents[1])]
@@ -480,7 +480,7 @@ def test_marks_on_notepad(tmp_path, play, picture):
         front, editor = p.desktop.foreground(), p.editor().rect
         x, y = editor.center
         before = colour(x, y)
-        without = p.desktop.screenshot()
+        without = Image.open(io.BytesIO(p.desktop.screenshot()))
         p.done("where do i type")
         layers = p.ui._marks.layers
         wait_until(lambda: all(layer.visible for layer in layers), "the marks on the screen")
@@ -489,7 +489,9 @@ def test_marks_on_notepad(tmp_path, play, picture):
         assert before == (255, 255, 255) and red > 240 and green > 230 and blue < 200, (red, green, blue)
         picture("marks", ImageGrab.grab(include_layered_windows=True))
         # The marks are no part of what Claude sees of the program.
-        assert p.desktop.screenshot() == without
+        now = Image.open(io.BytesIO(p.desktop.screenshot()))
+        different = ImageChops.difference(without, now).convert("L").point(lambda v: 255 * (v > 40))
+        assert different.histogram()[255] < 60, different.getbbox()  # the cursor blinks
         assert colour(x, y) != before
 
         # They are on top, and the mouse does not see them.

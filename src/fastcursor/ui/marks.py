@@ -121,6 +121,8 @@ class Marks:
                 self._write(text)
                 used.append(text.box)
         self._show(self._lines, used)
+        if areas:
+            self._lines.top.lift()  # the last window that came up is on top, and no text may be under a colour
 
     def _show(self, layer: Layer, parts: list[Rect]) -> None:
         if not parts:

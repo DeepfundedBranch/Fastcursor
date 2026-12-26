@@ -39,8 +39,8 @@ voice key -> microphone -> Voice -> Router
 | `stats.py` | `RouteStats(file)`: `record(name, ok, seconds)`, `rate(name) -> float`, `runs(name) -> int`, `flush()` |
 | `recording.py` | `draft(events) -> Draft(steps, typed)`; `suggest_params(command, typed)`; `build_route(form, steps) -> Route` |
 | `saving.py` | `RouteSaver(ui, store, desktop)`: `save(steps, name, template, typed, old)`: the form, the checks and the file |
-| `executor.py` | `Executor(desktop, browser, ui, control, settings, log)`: `run(steps, params, source, on_step) -> RunResult`, `run_step(step, element, source, window) -> StepResult`, `check_front() -> WindowInfo \| None`, `ask(question, detail)`, `active() -> Surface` |
-| `safety.py` | `check(step, element, window, url, source) -> str \| None` (question to ask) or raises `Blocked`; `check_drag(...)` |
+| `executor.py` | `Executor(desktop, browser, ui, control, settings, log)`: `run(steps, params, source, on_step) -> RunResult`, `run_step(step, element, source, window) -> StepResult`, `check_front() -> WindowInfo \| None`, `ask(question, detail)`, `allow_points(window)`, `mark(mark, element, area)`, `active() -> Surface` |
+| `safety.py` | `check(step, element, window, url, source) -> str \| None` (question to ask) or raises `Blocked`; `check_drag(...)`; `check_stroke(...)` |
 | `guard.py` | `GameGuard(desktop, games, on_found, on_fullscreen)`, `PointerGuard(desktop, control, threshold)` |
 | `steplog.py` | `StepLog(folder)`: `write(source, StepResult)`, `event(name, **data)`, `close()` |
 | `voice.py` | `Voice(recognizer, microphone)`: `record(held, show) -> sound`, `text(sound) -> str`; `Recognizer(folder)`: `load()`, `text(sound) -> str`; `download(folder)` |
@@ -49,9 +49,10 @@ voice key -> microphone -> Voice -> Router
 | `claude/sdk_backend.py` | `SdkBackend(settings, usage)` implements `Backend` |
 | `claude/usage.py` | `Usage(file)`: `calls_today`, `add(tier)`, `limit_until`, `set_limit(until)` |
 | `ui/tk_ui.py` | `TkUI(control, on_command, suggest)` implements `UI`; `show_box()`, `set_recording(on, on_stop)`, `set_listening(on)`, `call(fn)`, `mainloop()`, `close()` |
+| `ui/marks.py` | `Marks(root, fonts)`: `add(mark)`, `clear(notes)`: circles, areas and texts on top of all windows |
 | `win/desktop.py` | `WindowsDesktop()` implements `Desktop` |
 | `win/uia.py` | `Uia`: cached reads, patterns |
-| `win/input.py` | SendInput: `click`, `glide`, `drag`, `let_go`, `type_unicode`, `press`, `wheel`, pointer baseline |
+| `win/input.py` | SendInput: `click`, `glide`, `drag`, `stroke`, `let_go`, `type_unicode`, `press`, `wheel`, pointer baseline |
 | `win/message_thread.py` | `MessageThread`: hotkeys, tray |
 | `win/settle.py` | `SettleWatcher` |
 | `win/recorder.py` | `Recorder` |

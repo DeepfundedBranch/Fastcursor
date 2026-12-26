@@ -10,7 +10,7 @@ from fastcursor.app import App, SingleInstance
 from fastcursor.claude.usage import Usage
 from fastcursor.errors import FastcursorError
 from fastcursor.interfaces import RouteForm
-from fastcursor.model import AppEntry, RecordedEvent, Route, Step
+from fastcursor.model import AppEntry, Mark, RecordedEvent, Route, Step
 
 
 class ShellUI(FakeUI):
@@ -79,8 +79,9 @@ def test_hotkeys_open_the_box_and_stop(make):
     app.start()
     app.desktop.hotkeys[app.settings.hotkey]()
     assert app.ui.boxes == 1
+    app.ui.mark(Mark("note", "Press Save"))
     app.desktop.hotkeys[app.settings.stop_hotkey]()
-    assert app.control.stopped
+    assert app.control.stopped and app.ui.marks == []
 
 
 def test_no_box_over_a_running_command(make):

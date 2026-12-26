@@ -14,7 +14,7 @@ from ..locate import target_for
 from ..model import DIRECTIONS, MAX_CORNERS, WINDOWS, Element, Mark, Rect, Step, Target, drag_level, drag_way, stroke
 
 MAX_ACTIONS = 5
-MAX_POINT_ACTIONS = 20  # with clicks and strokes on a screenshot
+MAX_PICTURE_ACTIONS = 20  # when Claude has a screenshot, to draw or to click several places
 MAX_MARKS = 10
 MAX_NOTE = 200  # characters
 MAX_ELEMENTS = 60
@@ -202,7 +202,7 @@ def parse(reply: str, elements: Sequence[Element], picture: Picture | None = Non
     """Turn a reply into steps. Raises BadReply when a line is not in the grammar.
 
     Reading stops at the sixth action, and at the first number or point after a step that brought up another screen.
-    Clicks and strokes on the `picture`, the screenshot that the reply answers, can be more. After them nobody knows
+    With a `picture`, the screenshot that the reply answers, it can be more. After a click or a stroke on it nobody knows
     what the screen shows, so the numbers and `done` do not count any more.
     """
     decision, moved, scrolled = Decision(), False, False
@@ -229,7 +229,7 @@ def parse(reply: str, elements: Sequence[Element], picture: Picture | None = Non
         full = (
             len(decision.actions) - steps == MAX_MARKS
             if verb in _MARKS
-            else steps == (MAX_POINT_ACTIONS if decision.pointed else MAX_ACTIONS)
+            else steps == (MAX_PICTURE_ACTIONS if picture else MAX_ACTIONS)
         )
         if full or (moved and (numbered or pointed)) or (scrolled and pointed):
             decision.cut = True

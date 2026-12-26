@@ -191,7 +191,9 @@ def test_several_clicks_and_strokes_on_one_picture():
     assert (decision.end, decision.cut, decision.pointed) == ("look", False, True)
     assert [a.blind for a in decision.actions] == [False, True, True, False, True, True, True]
     decision = parse("draw 1 1, 2 2\n" * 25, [], PICTURE)
-    assert (len(decision.actions), decision.cut) == (prompt.MAX_POINT_ACTIONS, True)
+    assert (len(decision.actions), decision.cut) == (prompt.MAX_PICTURE_ACTIONS, True)
+    decision = parse("key g\n" * 9 + "click at 5 5", [], PICTURE)
+    assert (len(decision.actions), decision.pointed) == (10, True)
 
 
 def test_what_does_not_count_after_a_point():
