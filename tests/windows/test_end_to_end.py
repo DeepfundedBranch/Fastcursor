@@ -32,7 +32,7 @@ from test_chrome_end_to_end import ScriptedClaude, Site
 
 from fastcursor import app as app_module
 from fastcursor import config
-from fastcursor.app import App
+from fastcursor.app import TAP_S, App
 from fastcursor.chrome import Chrome, find_chrome
 from fastcursor.claude.usage import Usage
 from fastcursor.errors import FastcursorError
@@ -350,14 +350,24 @@ def report(request):
 # Stories
 
 
-def test_hotkey_opens_the_box_and_a_typed_command_opens_notepad(tmp_path, play):
+class ForTyping(Voice):
+    """Voice commands are on, and the real microphone is used. The test computer has none."""
+
+    def available(self) -> bool:
+        return True
+
+    def load(self) -> None: ...
+
+
+@pytest.mark.parametrize("voice", [None, ForTyping(None)], ids=["typing", "tap"])
+def test_hotkey_opens_the_box_and_a_typed_command_opens_notepad(tmp_path, play, voice):
     def story(p: Player) -> None:
         start = time.perf_counter()
         apps = p.desktop.apps()
         facts.append((f"List of {len(apps)} apps after the start", (time.perf_counter() - start) * 1000))
         known = pids("notepad.exe")
         sent.press(HOTKEY)
-        facts.append(("Hotkey until the command box has the keyboard",
+        facts.append((f"{'Tap of the talk key' if voice else 'Hotkey'} until the command box has the keyboard",
                       wait_until(lambda: p.front_is(p.ui._box), "the command box in front")))  # fmt: skip
         type_keys("open notepad")
         wait_until(lambda: p.on_tk(p.ui._box._text.get) == "open notepad", "the text in the command box")
@@ -374,7 +384,7 @@ def test_hotkey_opens_the_box_and_a_typed_command_opens_notepad(tmp_path, play):
         assert p.done("type Grüße, 123").results[0].method == "send_input"
         p.wait_for_text("Grüße, 123")
 
-    play(make_app(tmp_path), story)
+    play(make_app(tmp_path, voice=voice), story)
 
 
 SPEECH_MODEL = Path(os.environ.get("FASTCURSOR_TEST_SPEECH_MODEL", "no model"))
@@ -395,14 +405,14 @@ def test_a_spoken_command_opens_notepad(tmp_path, play):
     def story(p: Player) -> None:
         known = pids("notepad.exe")
         p.app.voice.recognizer.text(sound)  # the model is loaded
-        f9 = sent.VK["f9"]
-        sent._send([sent._key(f9)])
+        held = [sent.VK[name] for name in HOTKEY.split("+")]
+        sent._send([sent._key(code) for code in held])
         try:
             wait_until(lambda: p.ui._listening.visible, "the sign for the microphone")
-            time.sleep(0.2)
+            time.sleep(TAP_S)
             assert p.ui._listening.visible and not p.app._busy.is_set()
         finally:
-            sent._send([sent._key(f9, up=True)])
+            sent._send([sent._key(code, up=True) for code in held])
         start = time.perf_counter()
         wait_until(p.app._busy.is_set, "the start of the spoken command")
         facts.append(("Voice key up until the command starts", (time.perf_counter() - start) * 1000))

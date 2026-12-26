@@ -33,12 +33,16 @@ def recognizer():
         ("open youtube", "open youtube"),
         ("search for lofi music on youtube", "search for lofi music on youtube"),
         ("scroll down three times", "scroll down 3 times"),
-        ("press control shift t", "press ctrl shift t"),
+        ("press control shift t", "press ctrl-shift-t"),
         ("press alt f 4", "press alt f4"),
         ("close the window", "close the window"),
         ("type hello world", "type hello world"),
         ("stop", "stop"),
         ("quit fastcursor", "quit fastcursor"),
+        ("open wiztree", "open wiztree"),
+        ("open discord", "open discord"),
+        ("open obs studio", "open obs studio"),
+        ("drag volume to seventy percent", "drag volume to 70%"),
     ],
 )
 def test_spoken_commands(recognizer, show, spoken, command):
@@ -49,10 +53,21 @@ def test_spoken_commands(recognizer, show, spoken, command):
     assert heard.casefold() == command
 
 
-def test_noise_is_no_command(recognizer):
+def test_the_model_cannot_write_russian(recognizer, monkeypatch):
+    asr, seen = recognizer._model.result().asr, []
+    russian = next(number for number, token in asr._vocab.items() if token == "я")
+    decode = asr._decode
+    monkeypatch.setattr(asr, "_decode", lambda *args: seen.append(decode(*args)) or seen[-1])
+    assert recognizer.text(speak("open wiztree")).isascii()
+    assert seen and all(scores[russian] == float("-inf") for scores, _, _ in seen)
+
+
+@pytest.mark.parametrize("seconds", [0.5, 2])
+@pytest.mark.parametrize("volume", [0.002, 0.02])
+def test_noise_is_no_command(recognizer, seconds, volume):
     import numpy as np
 
-    noise = np.random.default_rng(1).normal(0, 0.02, voice.RATE * 2).astype(np.float32)
+    noise = np.random.default_rng(1).normal(0, volume, int(voice.RATE * seconds)).astype(np.float32)
     with pytest.raises(voice.FastcursorError, match="No words"):
         recognizer.text(noise)
 

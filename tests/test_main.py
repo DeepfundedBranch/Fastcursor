@@ -118,9 +118,13 @@ def test_get_voice(monkeypatch, data, capsys):
     monkeypatch.setattr(voice, "installed", lambda folder: folder in folders)
     monkeypatch.setattr(voice, "download", Mock(side_effect=OSError("no connection")))
     assert cli.main(["get-voice"]) == 1 and "The download failed: no connection" in capsys.readouterr().err
+    older = data / "speech-model"
+    older.mkdir()
+    (older / "vocab.txt").write_text("слово")
     monkeypatch.setattr(voice, "download", folders.append)
     assert cli.main(["get-voice"]) == cli.main(["get-voice"]) == 0
-    assert folders == [data / "speech-model"] and "ready" in capsys.readouterr().out
+    assert folders == [data / "speech-model-en"] and "ready" in capsys.readouterr().out
+    assert not older.exists() and (data / "settings.toml").exists()
 
 
 def test_as_a_real_command():

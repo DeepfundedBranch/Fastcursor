@@ -16,13 +16,14 @@ from .errors import FastcursorError
 if TYPE_CHECKING:
     import numpy as np
 
-# NVIDIA Parakeet TDT 0.6B v3 (CC BY 4.0), 25 European languages, converted by istupakov. The revision never changes.
-MODEL = "nemo-parakeet-tdt-0.6b-v3"
-REPO, REVISION = "istupakov/parakeet-tdt-0.6b-v3-onnx", "14bad591109f9512ad41f964d38c55b3c5d4a67e"
+# NVIDIA Parakeet TDT 0.6B v2 (CC BY 4.0), English only, converted by istupakov. The revision never changes.
+# v3 knows 25 languages and guesses one for each command, so a short name could come back in Russian.
+MODEL = "nemo-parakeet-tdt-0.6b-v2"
+REPO, REVISION = "istupakov/parakeet-tdt-0.6b-v2-onnx", "13288b36e8b7a7e90d46f10cae60d9c5ec7b1d45"
 FILES = {  # name -> bytes
     "config.json": 221,
-    "vocab.txt": 93_939,
-    "decoder_joint-model.int8.onnx": 23_543_873,
+    "vocab.txt": 9_384,
+    "decoder_joint-model.int8.onnx": 9_716_793,
     "encoder-model.int8.onnx": 636_386_400,
 }
 RATE = 16_000  # samples per second, what the model expects
@@ -31,6 +32,9 @@ TAIL_S = 0.5  # the longest wait for sound that was spoken before the key came u
 SILENCE = 0.001  # of the full volume. Even a quiet room is louder.
 
 _NUMBERS = "one two three four five six seven eight nine ten".split()
+# What the model hears in half a second of noise.
+_NOISE = {"yeah", "okay", "ok", "oh", "ah", "uh", "um", "mm", "hmm", "huh", "mhm", "mm-hmm", "uh-huh"}
+_QUIT = re.compile(r"(quit|exit|close) ?(?:fast|best) ?cursor", re.IGNORECASE)
 _COUNT = re.compile(rf"\b({'|'.join(_NUMBERS)})(?= times?$)", re.IGNORECASE)
 
 
@@ -42,6 +46,8 @@ class Microphone(Protocol):
 def clean(text: str) -> str:
     """What the user would have typed: "Scroll down three times." -> "Scroll down 3 times"."""
     text = " ".join(text.split()).rstrip(" .,!?…")
+    if quit_ := _QUIT.fullmatch(text):
+        return f"{quit_[1]} fastcursor"
     text = re.sub(r"\bfast cursor\b", "fastcursor", text, flags=re.IGNORECASE)
     if text[:5].casefold() == "type ":
         return text
@@ -54,7 +60,7 @@ def installed(folder: Path) -> bool:
 
 
 def download(folder: Path) -> None:
-    """Get the model, about 660 MB. A download that was interrupted goes on where it stopped."""
+    """Get the model, about 650 MB. A download that was interrupted goes on where it stopped."""
     os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"  # read when the module loads
     from huggingface_hub import snapshot_download
 
@@ -119,6 +125,19 @@ def microphone_name() -> str:
         raise FastcursorError("Windows has no microphone.") from e
 
 
+def _only_english_letters(asr) -> None:
+    """The English model also knows single Russian, Greek and accented letters. It can no longer choose them."""
+    decode = asr._decode
+    others = [number for number, token in asr._vocab.items() if not token.isascii()]
+
+    def choose(*args):
+        scores, step, state = decode(*args)
+        scores[others] = float("-inf")
+        return scores, step, state
+
+    asr._decode = choose
+
+
 class Recognizer:
     """Loads the model into RAM once, in the background, and then turns sound into text."""
 
@@ -142,6 +161,7 @@ class Recognizer:
             # Its threads would go on using the processor for a moment after each command.
             options.add_session_config_entry("session.intra_op.allow_spinning", "0")
             model = onnx_asr.load_model(MODEL, self.folder, quantization="int8", sess_options=options)
+            _only_english_letters(model.asr)
             model.recognize(np.zeros(RATE, np.float32))  # the first time is slower
             result.set_result(model)
         except Exception as e:
@@ -157,7 +177,8 @@ class Recognizer:
                 "and at the input device under System, Sound."
             )
         self.load()
-        if text := clean(self._model.result().recognize(sound)):
+        text = clean(self._model.result().recognize(sound))
+        if text and text.casefold() not in _NOISE:
             return text
         raise FastcursorError("No words were recognised.")
 
@@ -174,10 +195,12 @@ class Voice:
     def load(self) -> None:
         self.recognizer.load()
 
-    def listen(self, held: Callable[[], bool], show: Callable[[bool], object]) -> str:
-        """The spoken command. show(True) when the microphone starts to run, show(False) when it is off again."""
+    def record(self, held: Callable[[], bool], show: Callable[[bool], object]) -> np.ndarray:
+        """show(True) when the microphone starts to run, show(False) when it is off again."""
         try:
-            sound = self._microphone.record(held, lambda: show(True))
+            return self._microphone.record(held, lambda: show(True))
         finally:
             show(False)
+
+    def text(self, sound: np.ndarray) -> str:
         return self.recognizer.text(sound)

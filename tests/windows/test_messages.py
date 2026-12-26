@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import logging
 import sys
@@ -116,6 +117,35 @@ def test_hotkey_with_space(thread):
     thread.add_hotkey("ctrl+alt+shift+space", pressed.set)
     sent.press("ctrl+alt+shift+space")
     assert pressed.wait(5)
+
+
+@pytest.mark.parametrize("kept", [False, True])
+def test_the_rest_of_a_held_shortcut(thread, window, kept):
+    """The user lets go of Ctrl and Shift first, and Space repeats. Without keep_key() the spaces go into the text."""
+    talk, pressed = "ctrl+shift+space", threading.Event()
+    ctrl, shift, space = (sent.VK[name] for name in talk.split("+"))
+    thread.add_hotkey(talk, pressed.set)
+    window.start_in_entry()
+    sent._send([sent._key(ctrl), sent._key(shift), sent._key(space)])
+    try:
+        assert pressed.wait(5)
+        with thread.keep_key(talk) if kept else contextlib.nullcontext():
+            assert sent.is_held(talk) and sent.is_held(talk, any_key=True)
+            sent._send([sent._key(ctrl, up=True)])
+            sent._send([sent._key(space)])
+            sent._send([sent._key(shift, up=True)])
+            for _ in range(3):
+                sent._send([sent._key(space)])
+            assert sent.is_held(talk)
+            sent._send([sent._key(space, up=True), sent._key(shift)])
+            assert not sent.is_held(talk) and sent.is_held(talk, any_key=True)
+    finally:
+        sent._send([sent._key(code, up=True) for code in (ctrl, shift, space)])
+    assert not sent.is_held(talk, any_key=True)
+    sent.press("space")
+    sent.press("a")
+    state = window.until(lambda s: "a" in s["entry"])
+    assert state["entry"] == " a" if kept else state["entry"].startswith("  ")
 
 
 # Tray

@@ -6,6 +6,7 @@ import contextlib
 import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import AbstractContextManager
 from typing import Any
 
 from ..errors import ActionFailed, Blocked, NotAnswering, TargetNotFound
@@ -372,8 +373,11 @@ class WindowsDesktop:
     def add_hotkey(self, keys: str, callback: Callable[[], None]) -> None:
         self._thread.add_hotkey(keys, callback)
 
-    def is_held(self, keys: str) -> bool:
-        return user_input.is_held(keys)
+    def keep_key(self, keys: str) -> AbstractContextManager[None]:
+        return self._thread.keep_key(keys)
+
+    def is_held(self, keys: str, any_key: bool = False) -> bool:
+        return user_input.is_held(keys, any_key)
 
     def show_tray(self, tooltip: str, menu: list[tuple[str, Callable[[], None]]]) -> None:
         self._thread.show_tray(tooltip, menu)

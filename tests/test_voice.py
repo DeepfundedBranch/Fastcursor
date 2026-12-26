@@ -18,6 +18,8 @@ LOUD = np.full(voice.RATE, 0.1, np.float32)
         ("Press Tab one time", "Press Tab 1 time"),
         ("Go to github.com.", "Go to github.com"),
         ("Quit fast cursor.", "Quit fastcursor"),
+        ("Quitfast cursor.", "Quit fastcursor"),
+        ("Open Fast Cursor.", "Open fastcursor"),
         ("Type I called three times.", "Type I called three times"),
         ("Is this on?", "Is this on"),
         ("Open One Note", "Open One Note"),
@@ -31,11 +33,13 @@ def test_clean(heard, command):
 @pytest.fixture
 def library(monkeypatch):
     """onnx_asr with a scripted model."""
-    asr = SimpleNamespace(loads=[], hears="Open Notepad.")
+    letters = SimpleNamespace(_vocab=dict(enumerate([" wiz", "tree", "т", "é", "<blk>"])))
+    letters._decode = lambda *args: (np.array([1, 2, 9, 5, 0], np.float32), 3, args)
+    asr = SimpleNamespace(loads=[], hears="Open Notepad.", inside=letters)
 
     def load_model(name, path, **options):
         asr.loads.append((name, path, options["quantization"]))
-        return SimpleNamespace(recognize=lambda sound: asr.hears)
+        return SimpleNamespace(recognize=lambda sound: asr.hears, asr=asr.inside)
 
     asr.load_model = load_model
     monkeypatch.setitem(sys.modules, "onnx_asr", asr)
@@ -50,14 +54,22 @@ def test_the_model_loads_once(library, tmp_path):
     assert library.loads == [(voice.MODEL, tmp_path, "int8")]
 
 
+def test_only_english_letters_can_be_chosen(library, tmp_path):
+    voice.Recognizer(tmp_path).text(LOUD)
+    scores, step, state = library.inside._decode("tokens", "state")
+    assert scores.argmax() == 1 and list(np.isinf(scores)) == [False, False, True, True, False]
+    assert (step, state) == (3, ("tokens", "state"))
+
+
 def test_no_command_without_words(library, tmp_path):
     recognizer = voice.Recognizer(tmp_path)
     for sound, problem in ((LOUD[:100], "too short"), (LOUD * 0, "gave no sound")):
         with pytest.raises(FastcursorError, match=problem):
             recognizer.text(sound)
-    library.hears = " . "
-    with pytest.raises(FastcursorError, match="No words"):
-        recognizer.text(LOUD)
+    for noise in (" . ", "Mm-hmm.", "Okay."):
+        library.hears = noise
+        with pytest.raises(FastcursorError, match="No words"):
+            recognizer.text(LOUD)
 
 
 def test_a_broken_model_is_reported(library, tmp_path):
@@ -142,7 +154,7 @@ def test_a_new_microphone_is_found(monkeypatch):
         voice.DefaultMicrophone().record(lambda: False, lambda: None)
 
 
-def test_listen_always_takes_the_sign_away():
+def test_recording_always_takes_the_sign_away():
     shown = []
 
     class Broken:
@@ -151,5 +163,5 @@ def test_listen_always_takes_the_sign_away():
             raise FastcursorError("gone")
 
     with pytest.raises(FastcursorError, match="gone"):
-        voice.Voice(None, Broken()).listen(lambda: True, shown.append)
+        voice.Voice(None, Broken()).record(lambda: True, shown.append)
     assert shown == [True, False]

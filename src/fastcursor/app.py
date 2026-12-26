@@ -8,6 +8,7 @@ import queue
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import keys, recording
@@ -29,6 +30,8 @@ QUIT = {"quit fastcursor", "exit fastcursor", "close fastcursor"}
 # What the voice key can do while a command runs.
 STOP, PAUSE, RESUME = {"stop", "stop it", "cancel"}, {"pause"}, {"continue", "resume", "go on"}
 STILL_RUNNING = "A command is still running. Stop it first."
+TAP_S = 0.3  # a shorter press of the shared hotkey opens the command box
+KEYS_UP_S = 1.0  # the longest wait until Ctrl and Shift are up too
 EXIT_LIMIT_S = 3.0  # a hung program must not keep fastcursor alive next to a game
 
 
@@ -100,12 +103,15 @@ class App:
         self.guard.start()
         self.store.load()
         self._worker.start()
-        self.desktop.add_hotkey(self.settings.hotkey, self.open_box)
+        one_key = self.voice and self.settings.one_hotkey
+        self.desktop.add_hotkey(self.settings.hotkey, self.listen if one_key else self.open_box)
         self.desktop.add_hotkey(self.settings.stop_hotkey, self.stop)
         if self.voice:
             self._start_voice()
         self.desktop.show_tray(
-            f"fastcursor ({self.settings.hotkey})"
+            f"fastcursor. Hold {self.settings.hotkey} to talk, tap it to type"
+            if one_key
+            else f"fastcursor ({self.settings.hotkey})"
             + (f", speak with {self.settings.voice_hotkey}" if self.voice else ""),
             [
                 ("Command box", self.open_box),
@@ -217,7 +223,8 @@ class App:
 
     def _start_voice(self) -> None:
         try:
-            self.desktop.add_hotkey(self.settings.voice_hotkey, self.listen)
+            if not self.settings.one_hotkey:  # that one is there already
+                self.desktop.add_hotkey(self.settings.voice_hotkey, self.listen)
         except FastcursorError as e:  # everything else works without it
             self.voice = None
             self.ui.notify(f"No voice commands: {e} Change voice_hotkey in settings.toml.", error=True)
@@ -232,13 +239,24 @@ class App:
             threading.Thread(target=self._listen, name="listen", daemon=True).start()
 
     def _listen(self) -> None:
+        key, start = self.settings.voice_hotkey, time.monotonic()
+
         def held() -> bool:
-            return self.desktop.is_held(self.settings.voice_hotkey) and not self._closing.locked()
+            return self.desktop.is_held(key) and not self._closing.locked()
 
         try:
-            if not self._busy.is_set():
-                self._get_ready()
-            command = self.voice.listen(held, self.ui.set_listening)
+            with ThreadPoolExecutor(1, "microphone") as helper:
+                sound = helper.submit(self.voice.record, held, self.ui.set_listening)
+                with self.desktop.keep_key(key):
+                    if not self._busy.is_set():
+                        self._get_ready()
+                    while held():
+                        time.sleep(0.005)
+                if self.settings.one_hotkey and time.monotonic() - start < TAP_S:
+                    if not self._closing.locked():
+                        self.open_box()
+                    return  # typing works without a microphone, so its problems do not matter
+            command = self.voice.text(sound.result())
         except FastcursorError as e:
             self.ui.notify(str(e), error=True)
         except Exception as e:  # a bug here must not end the app
@@ -263,6 +281,10 @@ class App:
                 f'"{command}" was not started. Say "stop", "pause" or "continue" while a command runs.', error=True
             )
         else:
+            # Word asks for its safe mode when Ctrl is down at its start, and Firefox does the same with Shift.
+            end = time.monotonic() + KEYS_UP_S
+            while self.desktop.is_held(self.settings.voice_hotkey, any_key=True) and time.monotonic() < end:
+                time.sleep(0.005)
             self.submit(command)
 
     # Recording

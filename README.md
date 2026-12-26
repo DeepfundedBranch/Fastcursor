@@ -14,8 +14,8 @@ Hold a key and speak, or type into the command box that a hotkey opens. Speech b
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how it is built
 - [DECISIONS.md](DECISIONS.md): decisions and assumptions
 
-Voice commands use the model [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA
-(CC BY 4.0), in the [ONNX version](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx) by istupakov.
+Voice commands use the model [Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) by NVIDIA
+(CC BY 4.0), in the [ONNX version](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx) by istupakov.
 
 ## Development
 

@@ -8,7 +8,7 @@ param(
     [string]$Dir = "D:\fastcursor",
     [string]$Vault = "",          # folder inside the Obsidian vault for the route files
     [switch]$Autostart,           # start with Windows, in the tray
-    [switch]$NoVoice,             # without the speech model for voice commands (660 MB)
+    [switch]$NoVoice,             # without the speech model for voice commands (650 MB)
     [switch]$NoDoctor,
     [switch]$AllowElevated        # only for the automatic tests
 )

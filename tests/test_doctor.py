@@ -122,7 +122,11 @@ def test_voice(run, settings, monkeypatch):
     monkeypatch.setattr(doctor, "installed", lambda folder: folder == settings.speech_model)
     monkeypatch.setattr(doctor, "microphone_name", lambda: "Headset")
     code, out = run()
-    assert code == 0 and "Voice: hold f9 and speak. Microphone: Headset" in out and "Hotkeys: f9 is free" in out
+    assert code == 0 and "hold ctrl+shift+space and speak, or tap it to type. Microphone: Headset" in out
+    assert out.count("ctrl+shift+space is free") == 1
+    settings.voice_hotkey = "f9"
+    out = run()[1]
+    assert "Voice: hold f9 and speak. Microphone: Headset" in out and "Hotkeys: f9 is free" in out
     monkeypatch.setattr(doctor, "microphone_name", fail(FastcursorError("Windows has no microphone.")))
     code, out = run()
     assert code == 0 and "[warning] Voice: Windows has no microphone." in out

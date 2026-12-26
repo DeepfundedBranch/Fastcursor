@@ -9,7 +9,7 @@ APPS = [
     AppEntry(n, n)
     for n in (
         "Notepad", "Notepad++", "Google Chrome", "Chrome Remote Desktop", "Visual Studio Code", "Visual Studio 2022",
-        "Spotify", "Battle.net", "Command Prompt", "Word", "WordPad", "The Sims 4", "Übersicht",
+        "Spotify", "Battle.net", "Command Prompt", "Word", "WordPad", "The Sims 4", "Übersicht", "WizTree",
     )
 ]  # fmt: skip
 WINDOWS = [
@@ -42,6 +42,10 @@ def only(command, **kw) -> Step:
         ("open visual studio code", "Visual Studio Code"),
         ("open prompt", "Command Prompt"),
         ("open spotfy", "Spotify"),
+        ("Open WizTree", "WizTree"),
+        ("open wiz tree", "WizTree"),
+        ("Open whiz tree", "WizTree"),
+        ("open battle net", "Battle.net"),
         ("opne notepad", "Notepad"),
         ("Lanuch the notepad app", "Notepad"),
         ("open word please", "Word"),
@@ -167,6 +171,8 @@ def test_type_keeps_the_text(command, text):
         ("page down", "pagedown"),
         ("press Ctrl+Shift+T", "ctrl+shift+t"),
         ("press ctrl shift t", "ctrl+shift+t"),
+        ("Press Ctrl-Shift-T", "ctrl+shift+t"),
+        ("press -", "-"),
         ("press the enter key", "enter"),
         ("press page down", "pagedown"),
         ("hit esc", "esc"),
