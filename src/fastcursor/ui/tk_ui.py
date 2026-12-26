@@ -16,7 +16,7 @@ from . import win_style
 from .box import Box
 from .dialogs import Choose, Confirm, Dialog, EditRoute, Question
 from .panel import UNDER_WAY, ListeningSign, Panel, RecordingSign
-from .window import Fonts
+from .window import Fonts, new_root
 
 log = logging.getLogger(__name__)
 
@@ -35,7 +35,7 @@ class TkUI:
         self._questions: set[Question] = set()
         self._closed = False
 
-        self._root = root = tk.Tk()
+        self._root = root = new_root()
         root.withdraw()
         root.report_callback_exception = lambda *error: log.error("Error in the interface", exc_info=error)
         self._run_work_command = root.register(self._run_work)

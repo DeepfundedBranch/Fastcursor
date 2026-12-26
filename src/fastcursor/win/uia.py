@@ -86,7 +86,8 @@ _LINES_PER_NOTCH = 3
 _STATE_DEFAULT = 0x100
 
 # Errors
-_FAIL, _NOT_ENABLED, _NOT_AVAILABLE, _TIMEOUT = 0x80004005, 0x80040200, 0x80040201, 0x80131505
+_FAIL, _NOT_ENABLED, _NOT_AVAILABLE = 0x80004005, 0x80040200, 0x80040201
+_TIMEOUTS = {0x80131505, 0x800705B4}  # of UI Automation, and of Windows while a folder window opens
 _GONE = {_NOT_AVAILABLE, 0x800706BA, 0x800706BE, 0x80010007, 0x80010012, 0x80010108}  # or its program ended
 _UNSUPPORTED = {0x80040204, 0x80131509, 0x80004001}  # not supported, invalid operation, not implemented
 
@@ -248,7 +249,7 @@ def _readable(what: str, acts: bool = False) -> Iterator[None]:
             raise TargetNotFound(f"{what} is no longer on the screen.") from e
         if code == _NOT_ENABLED:
             raise ActionFailed(f"{what} is disabled.") from e
-        if code == _TIMEOUT or (code == _FAIL and not acts):
+        if code in _TIMEOUTS or (code == _FAIL and not acts):
             raise (ActionFailed if acts else NotAnswering)(f"{what} does not answer.") from e
         raise ActionFailed(f"{what} does not work: Windows error 0x{code:08X}.") from e
 
@@ -417,7 +418,7 @@ class Uia:
         try:
             pointer = self._api.GetFocusedElementBuildCache(self._focus_cache)
         except COMError as e:
-            if _code(e) == _TIMEOUT:  # not the same as "nothing": the safety rules must know where a key goes
+            if _code(e) in _TIMEOUTS:  # not the same as "nothing": the safety rules must know where a key goes
                 raise NotAnswering(f'The window "{window.title}" does not answer.') from e
             return None  # nothing has the focus, or it is moving right now
         if not pointer or pointer.CachedProcessId == os.getpid():
@@ -572,7 +573,7 @@ class Uia:
             except COMError as e:
                 if _code(e) in _UNSUPPORTED:
                     return False
-                if _code(e) in _GONE or _code(e) == _TIMEOUT:
+                if _code(e) in _GONE or _code(e) in _TIMEOUTS:
                     return True
                 raise
 

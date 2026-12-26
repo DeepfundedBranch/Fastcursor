@@ -75,6 +75,20 @@ def push_mouse(x: int, y: int) -> None:
     sent._send([sent._mouse(0x0001, x, y)])
 
 
+def during_the_drag(act) -> threading.Thread:
+    """Calls act() when the left button is down and the pointer is on its way."""
+
+    def wait():
+        until(lambda: sent.GetAsyncKeyState(1) & 0x8000, 20)
+        start = sent.cursor()
+        until(lambda: abs(sent.cursor()[0] - start[0]) > 10, 2)
+        act()
+
+    thread = threading.Thread(target=wait)
+    thread.start()
+    return thread
+
+
 # Windows programs
 
 
@@ -110,7 +124,7 @@ def test_slider_by_pixels(rig, testapp):
 def test_stop_drops_nothing(rig, testapp):
     executor = rig()
     start = testapp.find(id="parcel").rect.center
-    threading.Timer(0.3, executor.control.stop).start()
+    during_the_drag(executor.control.stop)
     with pytest.raises(Stopped):
         executor.run_step(Step("drag", PARCEL, onto=SHELF))
     assert testapp.logged("drag ended None") and "dropped parcel" not in testapp.lines, testapp.lines
@@ -131,8 +145,7 @@ def test_a_hand_on_the_mouse_pauses_and_the_drag_starts_again(rig, testapp):
         assert "dropped parcel" not in testapp.lines
         executor.control.resume()
 
-    person = threading.Timer(0.15, hand)
-    person.start()
+    person = during_the_drag(hand)
     executor.run_step(Step("drag", PARCEL, onto=SHELF))
     person.join()
     assert states == ["paused", "running"]

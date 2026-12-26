@@ -14,6 +14,7 @@ from fastcursor import bench, config
 from fastcursor.claude import sdk_backend
 from fastcursor.errors import ActionFailed, ClaudeUnavailable
 from fastcursor.model import AppEntry, WindowInfo
+from fastcursor.ui.window import new_root
 
 TERMINAL = WindowInfo(1, "PowerShell", "windowsterminal.exe", 100)
 
@@ -97,7 +98,7 @@ def run(settings, monkeypatch, capsys):
 @pytest.fixture
 def screen():
     try:
-        tkinter.Tk().destroy()
+        new_root().destroy()
     except tkinter.TclError as error:
         if sys.platform == "win32":  # there is always a screen, so this is a real problem
             raise

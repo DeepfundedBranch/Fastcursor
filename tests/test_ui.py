@@ -16,7 +16,7 @@ from fastcursor.ui.dialogs import IGNORE_S
 from fastcursor.ui.tk_ui import TkUI
 
 try:
-    tk.Tk().destroy()
+    window.new_root().destroy()
 except tk.TclError as error:
     if sys.platform == "win32":  # there is always a screen, so this is a real problem
         raise
@@ -27,6 +27,22 @@ pytestmark = pytest.mark.timeout(30, method="thread")
 
 SUGGESTIONS = ["open notepad", "open notepad and write {text}", "open paint", "never shown"]
 _alive = []  # Tcl aborts the process when another thread frees an interpreter
+
+
+def test_tk_gets_more_than_one_chance(monkeypatch):
+    answers = [tk.TclError("Can't find a usable init.tcl"), tk.TclError("again"), "root"]
+
+    def start():
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(window.tk, "Tk", start)
+    assert window.new_root() == "root"
+    answers[:] = [tk.TclError("no screen")] * 4
+    with pytest.raises(tk.TclError, match="no screen"):
+        window.new_root()
 
 
 def wait_for(condition, seconds=5.0):

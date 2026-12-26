@@ -47,7 +47,9 @@ def _bench_input(desktop: Desktop) -> None:
     """From SendInput until the key arrives in a window of our own. No other window ever gets a key."""
     import tkinter
 
-    root = tkinter.Tk()
+    from .ui.window import new_root
+
+    root = new_root()
     try:
         root.title("fastcursor bench")
         root.geometry("320x80")

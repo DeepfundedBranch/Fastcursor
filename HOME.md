@@ -61,7 +61,7 @@ D:\fastcursor\venv\Scripts\fastcursor.exe doctor
 | Speak a command | Hold F9, speak, release |
 | Control a running command | Hold F9 and say `stop`, `pause` or `continue` |
 | Drag with the mouse | `drag report to archive`, `drag volume to 70%` or `drag map left 200` (pixels) |
-| See the mouse work | Set `visible_mouse = true` in `settings.toml` and restart fastcursor |
+| See the mouse work | Put `visible_mouse = true` in `D:\fastcursor\data\settings.toml` (add the line if it is missing), then restart fastcursor |
 | Stop at once | Ctrl+Alt+End, or Stop in the panel |
 | Pause | Move the mouse, or Pause in the panel. Continue with Resume |
 | Ask for a plan first | Start the command with `think` |

@@ -175,6 +175,7 @@ def make(monkeypatch):
         yield build
 
 
+TIMEOUT = min(uia._TIMEOUTS)
 _INTERFACES = {f"IUIAutomation{name}Pattern": None for name in uia.PATTERNS}
 
 
@@ -403,7 +404,7 @@ def test_refresh(make):
     assert reader.refresh(found) is None
     node.props[uia._OFFSCREEN], node.error = False, com_error(uia._NOT_AVAILABLE)
     assert reader.refresh(found) is None
-    for code in (uia._TIMEOUT, uia._FAIL):
+    for code in (*uia._TIMEOUTS, uia._FAIL):
         node.error = com_error(code)
         with pytest.raises(NotAnswering, match="does not answer"):
             reader.refresh(found)
@@ -415,7 +416,7 @@ def test_a_menu_that_closes_while_it_is_read(make):
 
     def closing(hwnd):
         if hwnd == MENU:
-            raise com_error(uia._TIMEOUT)
+            raise com_error(TIMEOUT)
         return element_of(hwnd)
 
     program.ElementFromHandle = closing
@@ -453,7 +454,7 @@ def test_a_busy_program_is_not_the_same_as_no_focus(make):
 
     program.GetFocusedElementBuildCache = fails(uia._FAIL)
     assert reader.focused(WINDOW) is None
-    program.GetFocusedElementBuildCache = fails(uia._TIMEOUT)
+    program.GetFocusedElementBuildCache = fails(TIMEOUT)
     with pytest.raises(NotAnswering):
         reader.focused(WINDOW)
 
@@ -548,7 +549,7 @@ def test_errors_of_a_click(make):
 
         return Node("button", "X", patterns={"Invoke": {"Invoke": action}})
 
-    assert click(make, fail(uia._TIMEOUT)) == "invoke"
+    assert click(make, fail(TIMEOUT)) == "invoke"
     assert click(make, fail(uia._NOT_AVAILABLE)) == "invoke"  # it closed its own window
     assert click(make, fail(0x80040204)) is None  # not supported after all, so a real click has to do it
     with pytest.raises(ActionFailed, match="0x80004005") as error:
