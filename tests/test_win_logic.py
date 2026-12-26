@@ -306,12 +306,17 @@ def test_the_window_is_a_dialog(make):
     assert reader.in_dialog(plain, WINDOW, is_dialog=True) == field
 
 
-def test_a_dialog_inside_the_window(make):
+@pytest.mark.parametrize("marks", [
+    {uia._IS_DIALOG: True},
+    {uia._FRAMEWORK: "Gecko", uia._WEB_ROLE: "dialog"},
+    {uia._FRAMEWORK: "Gecko", uia._TYPE_NAME: "dialog"},
+])  # fmt: skip
+def test_a_dialog_inside_the_window(make, marks):
     field, ok = Node("edit", "Reason", at=(210, 230, 290, 250)), Node("button", "OK", at=(210, 260, 290, 280))
     ok.props[uia._STATE] = 0x100
     text = Node("text", "Delete the message? " + "x" * 400, at=(210, 205, 290, 225))
     dialog = Node("group", "Sure?", at=(200, 200, 300, 300), children=[text, field, ok])
-    dialog.props[uia._IS_DIALOG] = True
+    dialog.props |= marks
     behind = Node("button", "Behind")
     reader, layers = make(behind, dialog)
     found = {e.name: e for e in reader.elements(WINDOW, layers)}
@@ -324,6 +329,13 @@ def test_a_dialog_inside_the_window(make):
         assert reader.in_dialog(alone, WINDOW, is_dialog=False) == found[name]
     dialog.FindAllBuildCache = lambda *a: (_ for _ in ()).throw(com_error(uia._NOT_AVAILABLE))
     assert reader.in_dialog(found["OK"], WINDOW, is_dialog=False) is None  # it closed
+    assert reader.elements(WINDOW, layers)[0].dialog == ""
+
+
+def test_a_group_of_a_classic_program_is_no_dialog(make):
+    page = Node("pane", "Options", at=(200, 200, 300, 300), children=[Node("button", "OK", at=(210, 260, 290, 280))])
+    page.props[uia._TYPE_NAME] = "dialog"
+    reader, layers = make(page)
     assert reader.elements(WINDOW, layers)[0].dialog == ""
 
 

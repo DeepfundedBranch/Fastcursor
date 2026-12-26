@@ -51,6 +51,10 @@ Written while building, without asking. Each one can be changed.
   game may be starting.
 - **After "open app"** the next step waits up to 10 s for its target, because programs such as Discord show a small window
   first. A program that has a window already gets 0.5 s to open a new one.
+- **Firefox** describes a page only after the first question, which took 3 to 6.5 s in the cloud, once per Firefox
+  window. fastcursor waits up to 8 s for it. Text is typed there, because Firefox changes a text that is set only later.
+  It does not mark message boxes as dialogs, so they are recognised by their web role or type name. The type name depends
+  on the language of Firefox: boxes that a website draws itself are only recognised where it is "dialog".
 - **Text fields of Chromium programs** (Discord, Slack, Spotify) get real key input. They ignore a text that is set
   through UI Automation, and would send nothing.
 - **Menus of classic, Windows Forms and Qt programs** get a real click. There, a click through UI Automation did not

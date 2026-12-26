@@ -61,8 +61,9 @@ _RECT, _PID, _TYPE, _NAME, _FOCUSED, _FOCUSABLE, _ENABLED, _ID = 30001, 30002, 3
 _CONTROL, _PASSWORD, _HWND, _OFFSCREEN = 30016, 30019, 30020, 30022
 _CAN_INVOKE, _VALUE, _READ_ONLY, _SCROLLS_X, _SCROLLS_Y, _EXPANDED = 30031, 30045, 30046, 30057, 30058, 30070
 _FRAMEWORK, _STATE, _DEFAULT_ACTION, _IS_DIALOG = 30024, 30096, 30100, 30174
-_READ_FAST = (_RECT, _PID, _TYPE, _NAME, _FOCUSED, _ENABLED, _ID, _PASSWORD, _HWND, _OFFSCREEN, _IS_DIALOG)
-_READ = (*_READ_FAST, _VALUE)  # the value can be a whole document
+_TYPE_NAME, _WEB_ROLE = 30004, 30101
+_READ_FAST = (_RECT, _PID, _TYPE, _NAME, _FOCUSED, _ENABLED, _ID, _PASSWORD, _HWND, _OFFSCREEN)
+_READ = (*_READ_FAST, _VALUE, _IS_DIALOG, _FRAMEWORK, _TYPE_NAME, _WEB_ROLE)  # the value can be a whole document
 
 PATTERNS = {
     "Invoke": 10000, "Value": 10002, "Scroll": 10004, "ExpandCollapse": 10005, "SelectionItem": 10010,
@@ -72,6 +73,10 @@ PATTERNS = {
 # dialog, UI Automation cannot read it until it closes. Classic menus often do not open at all, and the call hangs.
 # So use a real click there. The menus of these frameworks are fine:
 _GOOD_MENUS = ("XAML", "WPF", "Chrome")
+# Firefox 162 does not set the dialog property. Its own boxes have the web role, others only the type name, and that is
+# in the language of Firefox. Not for other programs: classic ones call every group of controls a dialog.
+_FIREFOX = "Gecko"
+_FIREFOX_DIALOG = ((_WEB_ROLE, "dialog"), (_WEB_ROLE, "alertdialog"), (_TYPE_NAME, "dialog"))
 _CLICK_PATTERNS = ("Invoke", "SelectionItem", "Toggle", "ExpandCollapse", "LegacyIAccessible")
 _DESCENDANTS = 4
 _IGNORE_CASE = 1
@@ -223,6 +228,14 @@ def _readable(what: str, acts: bool = False) -> Iterator[None]:
         raise ActionFailed(f"{what} does not work: Windows error 0x{code:08X}.") from e
 
 
+def _marks_dialog(pointer: Any) -> bool:
+    """True for a part of a page or a program that looks like a dialog window."""
+    get = pointer.GetCachedPropertyValue
+    return bool(get(_IS_DIALOG)) or (
+        get(_FRAMEWORK) == _FIREFOX and any(get(prop) == value for prop, value in _FIREFOX_DIALOG)
+    )
+
+
 class Uia:
     """Make it on a background thread, then use it from any thread.
 
@@ -247,7 +260,9 @@ class Uia:
             self._is(_CAN_INVOKE, True),
         )
         self._actionable = self._all(self._visible, actionable)
-        text, dialog = self._is(_TYPE, CONTROL_TYPES["text"]), self._is(_IS_DIALOG, True)
+        text = self._is(_TYPE, CONTROL_TYPES["text"])
+        in_firefox = self._any(*(self._is(prop, value) for prop, value in _FIREFOX_DIALOG))
+        dialog = self._any(self._is(_IS_DIALOG, True), self._all(self._is(_FRAMEWORK, _FIREFOX), in_firefox))
         self._texts = self._all(self._visible, text)
         self._listed = self._all(self._visible, self._any(actionable, dialog))
         self._listed_or_text = self._all(self._visible, self._any(actionable, dialog, text))
@@ -298,8 +313,7 @@ class Uia:
         for layer in layers:
             read = []
             for e in self._read(window, layer, condition):
-                inside = e.role not in INTERACTIVE and e.handle.GetCachedPropertyValue(_IS_DIALOG)
-                (dialogs if inside else read).append(e)
+                (dialogs if e.role not in INTERACTIVE and _marks_dialog(e.handle) else read).append(e)
             if any(e.role in ITEMS and not e.name for e in read):
                 name_rows(read, self._read(window, layer, self._texts))
             found += reading_order(useful(read))
@@ -543,7 +557,7 @@ class Uia:
                 return False
             # A web page in Chromium shows the text but gets no input event, so Discord would send nothing.
             # Firefox changes the text only after the call, so nobody knows whether it took it.
-            if pointer.GetCachedPropertyValue(_FRAMEWORK) in ("Chrome", "Gecko"):
+            if pointer.GetCachedPropertyValue(_FRAMEWORK) in ("Chrome", _FIREFOX):
                 return False
             # It clears the "changed" mark of a classic editor, and Notepad would then close without saving.
             if windows.is_multiline_edit(pointer.CachedNativeWindowHandle or 0):
