@@ -855,7 +855,7 @@ def test_the_place_for_the_mouse(pc):
     desktop.user_input.drag = lambda start, end, go_on, catch_up: catch_up() or pc.calls.append((start, end)) or True
     desktop.windows.catches_up, order = lambda h: order.append(h) or len(order) < 2, []
     assert pc.drag((5, 5), (9, 9), lambda: True, lambda: order.append("page")) and order == [WINDOW.handle, "page"]
-    with pytest.raises(ActionFailed, match="nothing was dropped"):
+    with pytest.raises(ActionFailed, match="does not answer"):
         pc.drag((5, 5), (9, 9), lambda: True)
     assert pc.calls.pop() == ((5, 5), (9, 9))
     pc.top = 5

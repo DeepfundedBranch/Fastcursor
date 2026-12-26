@@ -18,8 +18,8 @@ Written while building, without asking. Each one can be changed.
   only for its owner with the owner's own login. Do not distribute it with this login method.
 - **Thinking cannot be turned off** on Haiku 5.5, Sonnet 5.6 or Opus 5.6 (Claude Code model documentation).
   fastcursor uses the lowest effort level instead.
-- **Claude gets no tools at all in the SDK.** It answers with 1 to 5 short lines such as `click 12`, and the app parses
-  them into its own click, type, scroll and key actions. This is stricter than an allow list, because no shell or file
+- **Claude gets no tools at all in the SDK.** It answers with a few short lines such as `click 12` (at most 5 actions, or
+  20 when it has a picture), and the app parses them into its own click, type, scroll, key and draw actions. This is stricter than an allow list, because no shell or file
   tool exists in that session, and it saves one model call per batch, because no tool result has to be sent back.
 - **Three more verbs**: open an app, go to a web address, switch window. They are the app's own built-in actions and are
   much faster than letting Claude click through the Start menu. The same safety rules apply.
@@ -28,8 +28,14 @@ Written while building, without asking. Each one can be changed.
 - **Effort is low for all three models.** The Python SDK has no public way to change it in a running session.
 - **Calls stop at 99 %** of the 5-hour or 7-day limit when usage credits are not known to be off, and at once when a reply
   says that credits are in use.
-- **Screenshots:** Claude can ask for one when the list is not enough, and may then click a point on it. If the app does not
-  know what is at that point, it asks you first.
+- **Screenshots** show the window in front. Claude gets one when it asks (`look`), when a program tells nothing about its
+  elements, after a step that failed, and for a plan. It gets a picture of every monitor only when it asks for that
+  (`look screen`). The panel says each time that a picture is sent.
+- **Size:** 1568 pixels on the longer side for the fastest model, because a smaller picture is quicker. The two larger
+  models come when the first one has failed, and get 2576 pixels, the most that Anthropic's documentation names. More
+  pixels cost more of the plan and more time.
+- **fastcursor's own windows are not in these pictures.** They cover other things, and they show Claude its own work. You
+  still see them. A picture of the page in the dedicated Chrome never had them.
 - **One undocumented switch** (`CLAUDE_CODE_DISABLE_ENVIRONMENT_INFO`) saves about 350 tokens per conversation. If it
   disappears, requests only get longer.
 - **Paid usage** can only be excluded completely in the account: turn usage credits off at claude.ai, Settings, Usage.
@@ -128,6 +134,34 @@ Written while building, without asking. Each one can be changed.
   percent.
 - **Recording does not learn a drag.** It keeps only the click at its start. A drag that was typed or spoken can be part
   of a route.
+
+## Drawing and clicking on a picture
+
+- **Why:** programs such as Paint or Blender tell Windows nothing about what is on their canvas. Claude then only has a
+  picture. It can send up to 20 clicks, strokes and keys at once, and gets a new picture afterwards. `done` in the same
+  answer does not count, because nobody has looked at the result yet.
+- **One question per window and command** instead of one per click: "Allow Claude to draw and click in ...?". It comes
+  before a stroke, before several clicks in one answer, and before the second single click. It covers only what
+  fastcursor cannot recognise. A known button such as Delete or Send, a settings window and a command line keep their
+  own rules.
+- **Limits:** 40 calls instead of 15 after your Yes. The window must have the same place and size as on the picture,
+  otherwise the rest of the answer is not run.
+- **The stroke** uses the real mouse, at most 3000 pixels per second. The pointer waits at every step until the program
+  has seen it, so a slow program does not cut the corners. When you stop or move the mouse, the button goes up where the
+  pointer is. After Resume the stroke starts again.
+- A stroke must not begin on a button or a list row. That would drag it, and dragging has its own checks.
+- Drawings can be saved as a route. The points are percent of the window, so the window should have the same size.
+- **No scripts for Blender or other programs.** That would be a shell for Claude, which the specification excludes.
+
+## Marks on the screen
+
+- `circle`, `highlight` and `note` press nothing, so they need no question. They are no steps of a route.
+- The marks are two windows on top of all others that the mouse does not see: every click goes to the program below.
+- Every text has the same frame and the heading "Claude". A page could try to make Claude show a false warning, and nobody
+  should take that for a message from Windows. The text is at most 200 characters.
+- **They go away** at the next action (a note without a place stays), at the next command, at Stop, when the window in
+  front changes or moves, and after 9 seconds plus the time for reading. fastcursor does not notice when you scroll:
+  a mark can then point at the wrong place until it goes away.
 
 ## Matching and safety
 

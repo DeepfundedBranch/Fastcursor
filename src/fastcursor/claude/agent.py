@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import time
+from collections.abc import Sequence
 from urllib.parse import urlsplit
 
 from ..errors import ActionFailed, Blocked, ClaudeUnavailable, Declined, FastcursorError, LimitReached, Stopped
@@ -19,6 +20,9 @@ from . import prompt
 from .usage import Usage
 
 MAX_CALLS = 15
+# Pixels of the longer side of a picture. The larger models can see more, and they come when the first one has failed.
+SIDES = {"haiku": 1568, "sonnet": 2576, "opus": 2576}
+MAX_DRAW_CALLS = 40  # once the user has allowed clicks and strokes in a window that only a picture shows
 MAX_FAILURES = 2  # per model
 MAX_WINDOW_CHANGES = 3  # in a row
 LOADING_LIMIT_S = 1.5
@@ -35,7 +39,10 @@ class _GaveUp(FastcursorError):
 
 
 class ClaudeAgent:
-    """`executor` needs run_step, check_front, ask, session, active and control (see executor.py)."""
+    """`executor` needs run_step, check_front, ask, allow_points, mark, session, active and control.
+
+    See executor.py.
+    """
 
     def __init__(
         self,
@@ -95,6 +102,9 @@ class _Conversation:
             self.goal = goal
         self.tier, self.planned, self.calls, self.failures = "haiku", False, 0, 0
         self.window: WindowInfo | None = None  # what Claude's lines are meant for
+        self.pictured: WindowInfo | None = None  # the window of the last screenshot
+        self.unseen: set[int] = set()  # windows in which Claude has clicked at something that only the picture shows
+        self.drawing, self.shown = False, False  # the user has allowed points in a window; a mark was shown
         self.window_changes = 0  # replies in a row that another window cut short
         self.sites = set(KNOWN_SITES)  # and those that this command has already been on
 
@@ -105,20 +115,28 @@ class _Conversation:
             text += "\n" + prompt.data("Already done", *(s.describe() for s in done_steps))
         if self.plan_first:
             text = self._plan(text)
-        want_image, last = False, None
+        wanted, last = "", None  # wanted: "" or "look" or "screens"
         while True:
             surface, elements, screen, picture = self._look()
-            image = None
-            if self.window and (want_image or not elements):
-                image, text = surface.screenshot(), f"{text}\n{prompt.SCREENSHOT}".lstrip()
-            want_image = False
-            reply = self._ask(f"{text}\n{screen}", self.tier, image)
+            images: list[bytes] = []
+            if wanted == "screens":
+                images, text = (
+                    self.agent.desktop.screen_pictures(SIDES[self.tier]),
+                    f"{text}\n{prompt.SCREENS}".lstrip(),
+                )
+            elif self.window and (wanted or not elements):
+                images, text = [surface.screenshot(SIDES[self.tier])], f"{text}\n{prompt.SCREENSHOT}".lstrip()
+            self.pictured = self.window if images and wanted != "screens" else None
+            wanted = ""
+            reply = self._ask(f"{text}\n{screen}", self.tier, images)
             try:
-                if (screen, reply) == last:
+                if last and last[:2] == (screen, reply) and last[2] in ([], images):
+                    wanted = "look"
                     raise prompt.BadReply("The screen did not change after these lines.")
-                last = (screen, reply)
-                decision = prompt.parse(reply, elements, picture if image else None)
+                last = (screen, reply, images)
+                decision = prompt.parse(reply, elements, picture if self.pictured else None)
             except prompt.BadReply as e:
+                wanted = "look" if isinstance(e, prompt.NoPicture) else wanted
                 text = self._failed(str(e), f"No line was run. Try another way.\n{prompt.data('Error', str(e))}")
                 continue
 
@@ -126,15 +144,15 @@ class _Conversation:
             if self.window_changes:
                 last = None  # the same answer can be right once the window is back
             elif failure:
-                text = self._failed(failure, text)
+                text, wanted = self._failed(failure, text), "look"  # the list was not enough to get it right
             elif decision.end == "done":
-                if decision.message or any(r.ok for r in self.results):
+                if decision.message or self.shown or any(r.ok for r in self.results):
                     return decision.message
                 text = self._failed("Nothing was done. After done, write a message.")
             elif decision.end == "fail":
                 text = self._failed(decision.message or "Claude sees no way.", "Try another way.")
-            elif decision.end == "look":
-                want_image = True
+            elif decision.end or decision.pointed:
+                wanted = decision.end or "look"
                 text = text if decision.actions else ""
 
     def _look(self) -> tuple[Surface, list[Element], str, prompt.Picture]:
@@ -166,39 +184,49 @@ class _Conversation:
             page.mark()  # from here on: time for the page to show the data
             page.settle(limit_ms=500, stop=control.is_stopped)
 
-    def _ask(self, text: str, tier: str, image: bytes | None = None) -> str:
-        if self.calls == MAX_CALLS:
-            raise _GaveUp(f"Claude did not finish in {MAX_CALLS} calls.")
+    def _ask(self, text: str, tier: str, images: Sequence[bytes] = ()) -> str:
+        if self.calls == (limit := MAX_DRAW_CALLS if self.drawing else MAX_CALLS):
+            raise _GaveUp(f"Claude did not finish in {limit} calls.")
         control = self.executor.control
         control.checkpoint()
         model = self.status.model if tier in self.status.model else tier
-        self._show(state="waiting", step="", model=model)
+        seen = "the window" if self.pictured else "the whole screen"
+        self._show(state="waiting", step=f"Claude looks at a picture of {seen}" if images else "", model=model)
         self.calls += 1
         first = self.calls == 1
         start, reply = time.perf_counter(), None
         try:
-            reply = self.agent.backend.ask(text, tier=tier, new=first, image=image, stop=control.is_stopped)
+            reply = self.agent.backend.ask(text, tier=tier, new=first, images=images, stop=control.is_stopped)
         finally:
             if self.agent.log:
                 self.agent.log.event("claude", tier=tier, model=reply.model if reply else "", ok=bool(reply),
-                                     image=bool(image), ms=round((time.perf_counter() - start) * 1000, 1))  # fmt: skip
+                                     image=bool(images), ms=round((time.perf_counter() - start) * 1000, 1))  # fmt: skip
         control.checkpoint()
-        self._show(state="running", model=reply.model)
+        self._show(state="running", step="", model=reply.model)
         return reply.text
 
     def _act(self, decision: prompt.Decision) -> tuple[str, str]:
         """Run the actions up to the first failure. Returns the report for Claude and the failure."""
         actions = decision.actions
         changes, self.window_changes = self.window_changes, 0
+        self._allow_points([a.step for a in actions if a.blind])
         for i, action in enumerate(actions):
             step = action.step
-            self._show(step=step.describe(), step_number=self.status.step_number + 1)
+            if step:
+                self._show(step=step.describe(), step_number=self.status.step_number + 1)
             try:
+                if not step:
+                    self.executor.mark(action.mark, action.element, action.area)
+                    self.shown = True
+                    continue
                 # The executor checks again right before it acts. After "open" only the executor can tell: many programs
                 # show a small window first, and it follows them to the real one.
-                started = i and actions[i - 1].step.action == "open_app"
+                before = actions[i - 1].step if i else None
+                started = before and before.action == "open_app"
                 if not started and self._window_changed(step):
                     raise ActionFailed("Another window came to the front.")
+                if action.blind and not self._still_pictured():
+                    raise ActionFailed("The window is not where the screenshot shows it.")
                 if step.action == "navigate":
                     self._check_site(step.text)
                 self.agent.browser.loading()  # from the first call on, Chrome reports what the page asks for
@@ -206,10 +234,11 @@ class _Conversation:
             except (Stopped, Declined, Blocked):
                 raise
             except FastcursorError as e:
-                self.results.append(StepResult(step, False, str(e)))
+                if step:
+                    self.results.append(StepResult(step, False, str(e)))
                 text = f"Line {i + 1} failed. Lines that worked: {i}. Lines skipped: {len(actions) - i - 1}."
                 text += "\n" + prompt.data("Error", str(e))
-                if self._window_changed(step):
+                if step and self._window_changed(step):
                     self.window_changes = changes + 1
                     if self.window_changes > MAX_WINDOW_CHANGES:
                         raise _GaveUp("Other windows keep coming to the front.") from e
@@ -219,6 +248,20 @@ class _Conversation:
         if decision.cut:
             return f"The first {len(actions)} lines worked. The rest was not run. Go on with the new list.", ""
         return "All lines worked. The goal is not marked as done yet.", ""
+
+    def _allow_points(self, steps: list[Step]) -> None:
+        """One question for the whole window. A single click at a point gets its own question from the executor."""
+        window = self.pictured
+        if not steps or not window:
+            return
+        if len(steps) > 1 or steps[0].action == "draw" or window.handle in self.unseen:
+            self.executor.allow_points(window)
+            self.drawing = True
+        self.unseen.add(window.handle)
+
+    def _still_pictured(self) -> bool:
+        front, then = self.agent.desktop.foreground(), self.pictured
+        return bool(front and then) and (front.handle, front.rect) == (then.handle, then.rect)
 
     def _check_site(self, url: str) -> None:
         """Ask before a website that the user has not named.
@@ -255,8 +298,10 @@ class _Conversation:
     def _plan(self, text: str) -> str:
         """Ask the strongest model for a short plan. It stays in the conversation for the next model."""
         self.planned = True
-        _, _, screen, _ = self._look()
-        self._ask(f"{text}\n{screen}\n{prompt.PLAN_REQUEST}", "opus")
+        surface, _, screen, _ = self._look()
+        self.pictured = self.window
+        images = [surface.screenshot(SIDES["opus"])] if self.window else []
+        self._ask(f"{text}\n{screen}\n{prompt.PLAN_REQUEST}", "opus", images)
         return prompt.PLAN_START
 
     def _show(self, **changes) -> None:

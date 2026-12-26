@@ -1,6 +1,8 @@
+import math
+
 import pytest
 
-from fastcursor.model import Step, Target, drag_level, drag_way, fill, params_in
+from fastcursor.model import Step, Target, drag_level, drag_way, fill, params_in, stroke
 
 
 def test_fill_does_not_expand_values_again():
@@ -50,3 +52,30 @@ def test_a_drag_with_parameters():
     assert Step("drag", Target("slider", "Volume"), "{level}%").fill({"level": "70"}).text == "70%"
     assert Step("drag", Target("slider", "Volume"), "70%").describe() == 'Drag slider "Volume" to 70%'
     assert Step("drag", Target("image", "Map"), "left 90").describe() == 'Drag image "Map" left 90 pixels'
+
+
+def test_the_way_of_a_stroke():
+    assert stroke("line 10 20, 30.5 40") == [(0.1, 0.2), (0.305, 0.4)]
+    assert stroke("line 0 0, 100 100") == [(0, 0), (0.999, 0.999)]
+    assert stroke("curve 0 0, 50 50") == [(0, 0), (0.5, 0.5)]
+    for wrong in (
+        "",
+        "10 20, 30 40",
+        "line 10 20",
+        "line 10 20 30 40",
+        "line 1 1, 101 1",
+        "curve 1 1, -2 2",
+        "line {a}",
+    ):
+        assert stroke(wrong) == []
+    assert Step("draw", Target(point=(0, 0)), "curve 0 0, 50 50").describe() == "Draw a curve"
+
+
+def test_a_curve_goes_smoothly_through_its_points():
+    circle = [(50, 20), (80, 50), (50, 80), (20, 50), (50, 20)]
+    way = stroke("curve " + ", ".join(f"{x} {y}" for x, y in circle))
+    assert len(way) == 33 and math.dist(way[0], way[-1]) < 1e-9
+    for x, y in circle:
+        assert (x / 100, y / 100) in [(round(a, 9), round(b, 9)) for a, b in way]
+    assert all(0.26 < math.dist(p, (0.5, 0.5)) < 0.31 for p in way)  # nearly round, also where it closes
+    assert all(0 <= n < 1 for p in stroke("curve 0 0, 100 0, 0 50, 100 100, 0 100") for n in p)

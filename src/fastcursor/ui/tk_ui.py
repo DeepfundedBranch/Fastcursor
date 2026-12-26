@@ -11,10 +11,11 @@ from dataclasses import replace
 
 from ..control import RunControl
 from ..interfaces import RouteForm
-from ..model import Status
+from ..model import Mark, Status
 from . import win_style
 from .box import Box
 from .dialogs import Choose, Confirm, Dialog, EditRoute, Question
+from .marks import Marks
 from .panel import UNDER_WAY, ListeningSign, Panel, RecordingSign
 from .window import Fonts, new_root
 
@@ -45,10 +46,13 @@ class TkUI:
         self._sign = RecordingSign(root, fonts)
         self._listening = ListeningSign(root, fonts)
         self._dialog = Dialog(root, fonts, control)
+        self._marks = Marks(root, fonts)
+        self._started = 0.0  # identifies the command
         # A window of its own: the next command, its questions and its Stop must not touch an unsaved route.
         self._form = Dialog(root, fonts, None)
         before = win_style.foreground()
-        for window in (self._box, self._panel, self._sign, self._listening, self._dialog, self._form):
+        windows = (self._box, self._panel, self._sign, self._listening, self._dialog, self._form, *self._marks.layers)
+        for window in windows:
             window.warm()
         win_style.activate(before)
         threading.Thread(target=self._wake_tk, name="tk-wake", daemon=True).start()
@@ -128,8 +132,17 @@ class TkUI:
         def show() -> None:
             self._panel.set_status(shown)
             self._box.set_busy(shown.state in UNDER_WAY)
+            if shown.state == "stopped" or (shown.state == "running" and shown.started != self._started):
+                self._started = shown.started
+                self._marks.clear()
 
         self.call(show)
+
+    def mark(self, mark: Mark) -> None:
+        self.call(lambda: self._marks.add(mark))
+
+    def unmark(self, notes: bool = True) -> None:
+        self.call(lambda: self._marks.clear(notes))
 
     def _ask(self, question: Question, window: Dialog):
         self._questions.add(question)

@@ -61,6 +61,8 @@ D:\fastcursor\venv\Scripts\fastcursor.exe doctor
 | Type a command | Tap Ctrl+Shift+Space (shorter than 0.3 seconds) |
 | Control a running command | Hold Ctrl+Shift+Space and say `stop`, `pause` or `continue` |
 | Drag with the mouse | `drag report to archive`, `drag volume to 70%` or `drag map left 200` (pixels) |
+| Let Claude draw | `draw a house with a tree in paint`. Answer the question with Yes once |
+| Let Claude show you something | `show me where to change the brush size`, `circle the export button` |
 | See the mouse work | Put `visible_mouse = true` in `D:\fastcursor\data\settings.toml` (add the line if it is missing), then restart fastcursor |
 | Stop at once | Ctrl+Alt+End, or Stop in the panel |
 | Pause | Move the mouse, or Pause in the panel. Continue with Resume |
@@ -78,6 +80,17 @@ Normally fastcursor presses buttons directly, and the pointer stays where it is.
 moves to each target and clicks there, which takes 0.1 to 0.2 seconds longer. Dragging always uses the real pointer. Both
 elements must be visible in the same window. If you move the mouse or press Stop in the middle, the pointer goes back to
 the start before it lets go, so nothing is dropped in a wrong place.
+
+**Pictures.** Claude normally gets a list of buttons and fields, not a picture. When the list is not enough, fastcursor sends
+a picture of the window in front, or of all monitors when Claude asks for that. The panel shows it. Everything that is
+visible then goes to Anthropic, so close or cover private things before such a command. Pictures use more of your plan.
+
+**Drawing.** Simple shapes work. Claude needs one call for each group of strokes and looks at the result in between, so a
+drawing takes from some seconds to minutes. Fine details and real modelling, for example in Blender, are not realistic
+this way. For Blender, its official connector for Claude is the better tool.
+
+**Marks.** Circles, coloured areas and notes from Claude are on top of your windows for some seconds. You can click through
+them. Every note has the heading "Claude": it never comes from Windows.
 
 Routes are Markdown files that you can edit in Obsidian. The format is in [docs/ROUTES.md](docs/ROUTES.md).
 

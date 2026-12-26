@@ -18,6 +18,7 @@ from websockets.exceptions import WebSocketException
 
 from .. import locate
 from ..errors import ActionFailed, Blocked, Stopped
+from ..interfaces import PICTURE_SIDE
 from ..keys import normal
 from ..model import CHROME, Element, Rect, Target
 from . import keymap, launch
@@ -573,6 +574,10 @@ class Chrome:
             return self._focused(self._inner_world(world, found["frame"]))
         return self._element(world, found["row"], found["title"])
 
+    def size(self) -> tuple[float, float]:
+        width, height = self._read(lambda world: self._run(world, "[innerWidth, innerHeight]")["value"])
+        return width, height
+
     def catch_up(self, stop: Stop = None) -> None:
         """Chrome gives the movements of the mouse to a page right before the page draws its next picture."""
         self._run(self._tab().world, _NEXT_PICTURE, CATCH_UP_S, stop, awaitPromise=True)
@@ -588,7 +593,7 @@ class Chrome:
 
         return self._read(read)
 
-    def screenshot(self, max_side: int = 1280) -> bytes:
+    def screenshot(self, max_side: int = PICTURE_SIDE) -> bytes:
         tab = self._tab()
         x, y, width, height, ratio = self._read(
             lambda world: self._run(world, "[scrollX, scrollY, innerWidth, innerHeight, devicePixelRatio]")["value"]
@@ -596,7 +601,7 @@ class Chrome:
         scale = min(1, max_side / (max(width, height) * ratio))
         params = {
             "format": "jpeg",
-            "quality": 60,
+            "quality": 75,
             "optimizeForSpeed": True,
             "clip": {"x": x, "y": y, "width": width, "height": height, "scale": scale},
         }
@@ -648,7 +653,7 @@ class Chrome:
         return *point, width, height
 
     def click_point(self, point: tuple[float, float], button: str = "left", count: int = 1) -> str:
-        width, height = self._read(lambda world: self._run(world, "[innerWidth, innerHeight]")["value"])
+        width, height = self.size()
         return self._mouse(self._tab(), point[0] * width, point[1] * height, button, count)
 
     def _mouse(self, tab: Tab, x: float, y: float, button: str, count: int) -> str:

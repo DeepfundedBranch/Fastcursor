@@ -9,7 +9,7 @@ from dataclasses import replace
 from fastcursor import locate
 from fastcursor.errors import ActionFailed, Blocked, ClaudeUnavailable
 from fastcursor.interfaces import Reply, RouteForm
-from fastcursor.model import CHROME, WINDOWS, AppEntry, Element, Monitor, Rect, Status, WindowInfo
+from fastcursor.model import CHROME, WINDOWS, AppEntry, Element, Mark, Monitor, Rect, Status, WindowInfo
 
 
 class FakeSurface:
@@ -70,7 +70,7 @@ class FakeSurface:
     def settle(self, quiet_ms=50, limit_ms=2000, stop=None):
         return True
 
-    def screenshot(self, max_side=1280):
+    def screenshot(self, max_side=1568):
         return b"\xff\xd8fake-jpeg"
 
 
@@ -169,6 +169,18 @@ class FakeDesktop(FakeSurface):
         self._do("drag", start, end)
         return True
 
+    def stroke(self, points, go_on, catch_up=None):
+        self.on_move()
+        if not go_on():
+            return False
+        if catch_up:
+            catch_up()
+        self._do("stroke", *points)
+        return True
+
+    def screen_pictures(self, max_side=1568):
+        return [b"\xff\xd8screen-1", b"\xff\xd8screen-2"]
+
     def user_moved_pointer(self, threshold=12):
         return self.moved
 
@@ -233,6 +245,9 @@ class FakeBrowser(FakeSurface):
         x, y = element.rect.center
         return (x if level is None else element.rect.left + level * element.rect.width), y, 800, 600
 
+    def size(self):
+        return 800, 600
+
     def catch_up(self, stop=None):
         self.log.append(("catch_up",))
 
@@ -252,6 +267,7 @@ class FakeUI:
         self.asked: list[tuple] = []
         self.notes: list[str] = []
         self.statuses: list[Status] = []
+        self.marks: list[Mark] = []
 
     def confirm(self, question, detail="", saving=False):
         self.asked.append(("confirm", question, detail))
@@ -266,6 +282,12 @@ class FakeUI:
 
     def status(self, status):
         self.statuses.append(replace(status))
+
+    def mark(self, mark):
+        self.marks.append(mark)
+
+    def unmark(self, notes=True):
+        self.marks = [] if notes else [m for m in self.marks if not m.rect]
 
     def edit_route(self, name, template, steps, typed):
         self.asked.append(("edit_route", name, template, steps, typed))
@@ -283,8 +305,8 @@ class FakeBackend:
     def warm(self):
         self.warmed += 1
 
-    def ask(self, prompt, *, tier, new=False, image=None, stop=None):
-        self.calls.append({"prompt": prompt, "tier": tier, "new": new, "image": image})
+    def ask(self, prompt, *, tier, new=False, images=(), stop=None):
+        self.calls.append({"prompt": prompt, "tier": tier, "new": new, "images": list(images)})
         reply = next(self.replies, None)
         if reply is None:
             raise ClaudeUnavailable("The script has no more replies.")

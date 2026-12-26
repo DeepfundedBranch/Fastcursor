@@ -50,6 +50,7 @@ jobs:
         shell: bash
         env:
           ONLY: ${{ inputs.only }}
+          FASTCURSOR_TEST_PICTURES: ${{ inputs.only }}
         run: python -m pytest -v -ra --tb=short --durations=15 -o console_output_style=classic $ONLY
       # PowerShell 5.1, as on a normal PC, and folder names with a space and an apostrophe.
       - name: Install script

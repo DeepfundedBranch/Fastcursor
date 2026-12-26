@@ -189,6 +189,7 @@ class App:
             self.stop_recording()
         else:
             self.control.stop()
+            self.ui.unmark()
 
     def submit(self, command: str) -> None:
         command = command.strip()

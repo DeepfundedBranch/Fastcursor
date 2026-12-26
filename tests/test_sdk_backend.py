@@ -141,12 +141,13 @@ def test_tier_changes_the_model_in_the_same_conversation(kit):
 
 
 @needs_cli
-def test_image_arrives_unchanged(kit):
+def test_images_arrive_unchanged(kit):
     k = kit()
     file = io.BytesIO()
     Image.effect_noise((1280, 720), 40).convert("RGB").save(file, "JPEG")
-    k.ask("look at this", image=file.getvalue())
-    image, text = k.api.requests[0]["messages"][0]["content"]
+    k.ask("look at this", images=[file.getvalue(), file.getvalue()])
+    image, second, text = k.api.requests[0]["messages"][0]["content"]
+    assert second["source"] == image["source"]
     assert image["source"]["media_type"] == "image/jpeg" and text["text"] == "look at this"
     assert len(image["source"]["data"]) == (len(file.getvalue()) + 2) // 3 * 4
 

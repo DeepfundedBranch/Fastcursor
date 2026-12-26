@@ -3,11 +3,12 @@ import re
 import threading
 import time
 from contextlib import contextmanager
+from dataclasses import replace
 
 import pytest
 from fakes import FakeBackend, FakeBrowser, FakeDesktop, FakeUI, element
 
-from fastcursor.claude.agent import MAX_CALLS, MAX_WINDOW_CHANGES, ClaudeAgent
+from fastcursor.claude.agent import MAX_CALLS, MAX_DRAW_CALLS, MAX_WINDOW_CHANGES, ClaudeAgent
 from fastcursor.claude.prompt import PLAN_REQUEST
 from fastcursor.claude.usage import Usage
 from fastcursor.config import Settings
@@ -20,6 +21,7 @@ from fastcursor.errors import (
     LimitReached,
     NeedsHigherRights,
     Stopped,
+    TargetNotFound,
 )
 from fastcursor.executor import Executor
 from fastcursor.model import CHROME, WINDOWS, AppEntry, Rect, Step, StepResult, Target, WindowInfo
@@ -57,6 +59,14 @@ class FakeExecutor:
         self.asked.append((question, detail))
         if not self.allowed:
             raise Declined("You answered No.")
+
+    def allow_points(self, window):
+        self.ask(f"Draw in {window.title}?")
+
+    def mark(self, mark, element=None, area=None):
+        if error := self.errors.get("mark"):
+            raise error
+        self.done.append((mark.kind, element.name if element else area, mark.text))
 
     def run_step(self, step, element=None, source="", window=None, onto=None):
         assert self.in_session and source == "claude"
@@ -114,7 +124,7 @@ def test_one_call_can_finish_the_goal(kit):
     assert (result.ok, result.outcome, result.error) == (True, "done", "")
     assert k.executor.done == [("type", "Name", "report"), ("click", "Save", "")]
     assert [s.target.name for s in result.steps] == ["Name", "Save"]
-    assert k.tiers == ["haiku"] and k.backend.calls[0]["new"] and k.backend.calls[0]["image"] is None
+    assert k.tiers == ["haiku"] and k.backend.calls[0]["new"] and not k.backend.calls[0]["images"]
     assert "Goal: save the file" in k.prompts[0] and '1 button "Save"' in k.prompts[0]
     last = k.ui.statuses[-1]
     assert (last.state, last.message, last.model) == ("done", "Saved.", "fake-haiku")
@@ -192,22 +202,25 @@ def test_answer_without_actions_needs_a_message(kit):
 def test_look_sends_one_screenshot(kit):
     k = kit("look", "click 1", "done ok")
     assert k.run().ok
-    assert [bool(c["image"]) for c in k.backend.calls] == [False, True, False]
+    assert [bool(c["images"]) for c in k.backend.calls] == [False, True, False]
 
 
 def test_empty_screen_sends_a_screenshot_at_once(kit):
     k = kit("key enter\ndone", screen=[])
-    assert k.run().ok and k.backend.calls[0]["image"]
+    assert k.run().ok and k.backend.calls[0]["images"]
 
 
 def test_a_point_is_offered_and_allowed_only_with_a_screenshot(kit, tmp_path):
-    k = kit("click at 50 50", "look", "click at 50 50", "click at 60 60", "done Drawn.")
+    k = kit("click at 50 50", "click at 50 50", "click 1", "done Drawn.")
     k.use_real_executor(tmp_path)
+    k.desktop.screen = []
+    k.desktop.on_action = lambda *_: k.desktop.screen.append(element("button", "New"))
+    k.backend.replies = iter(["look screen", "click at 50 50", "click at 50 50", "done Drawn."])
     result = k.run()
-    assert result.ok and k.tiers == ["haiku", "haiku", "haiku", "haiku", "sonnet"]
-    assert ["click at X Y" in p for p in k.prompts] == [bool(c["image"]) for c in k.backend.calls]
-    assert [bool(c["image"]) for c in k.backend.calls] == [False, False, True, False, False]
-    assert "use an element number" in k.prompts[1] and "use an element number" in k.prompts[4]
+    assert result.ok and k.tiers == ["haiku"] * 4
+    assert ["click at X Y" in p for p in k.prompts] == [True, False, True, True]
+    assert [len(c["images"]) for c in k.backend.calls] == [1, 2, 1, 1]
+    assert "need a screenshot" in k.prompts[2]
     assert k.desktop.log == [("click_point", (0.5, 0.5), "left", 1)]
     [step] = result.steps
     assert (step.target.window, step.target.app) == ("Untitled - Notepad", "notepad.exe")
@@ -232,6 +245,114 @@ def test_a_point_over_send_asks_first(kit, tmp_path, browser, yes):
     clicks = (k.browser if browser else k.desktop).log
     assert clicks == ([("click_point", (0.5, 0.5), "left", 1)] if yes else [])
     assert result.outcome == ("done" if yes else "declined")
+
+
+def test_a_picture_of_every_monitor(kit):
+    k = kit("look screen", "switch Mail", "done ok")
+    assert k.run().ok
+    first, second, _ = k.backend.calls
+    assert first["images"] == [] and second["images"] == k.desktop.screen_pictures()
+    assert "every monitor" in second["prompt"] and "click at X Y" not in second["prompt"]
+    steps = [s.step for s in k.ui.statuses if s.state == "waiting"]
+    assert steps == ["", "Claude looks at a picture of the whole screen", ""]
+
+
+def test_a_failure_and_the_plan_come_with_a_picture(kit):
+    k = kit("click 1", "click 2", "click 1", "click 2", "1. Try the menu", "click 1\ndone",
+            errors={n: ActionFailed("covered") for n in range(1, 5)})  # fmt: skip
+    assert k.run().ok
+    assert k.tiers == ["haiku", "haiku", "sonnet", "sonnet", "opus", "sonnet"]
+    assert [bool(c["images"]) for c in k.backend.calls] == [False, True, True, True, True, True]
+    assert "Claude looks at a picture of the window" in [s.step for s in k.ui.statuses]
+
+
+def test_larger_models_get_a_sharper_picture(kit):
+    k = kit("look", "fail a", "fail b", "fail c", "1. Save", "done ok")
+    sizes = []
+    k.desktop.screenshot = lambda side: sizes.append(side) or b"%d" % len(sizes)
+    k.run()
+    assert sizes == [1568, 2576]  # after look, and with the plan
+
+
+# Drawing
+
+
+@pytest.fixture
+def paint(kit, tmp_path):
+    """The real executor, and a window that shows nothing but a picture."""
+
+    def make(*replies, **options):
+        k = kit(*replies, screen=[], **options)
+        k.use_real_executor(tmp_path)
+        pictures = iter(range(1000))  # each one is different
+        k.desktop.screenshot = lambda side: b"%d" % next(pictures)
+        return k
+
+    return make
+
+
+def test_drawing_asks_once_and_looks_at_the_result(paint):
+    k = paint("key b\ndraw 0 0, 50 50\ncurve 10 10, 20 20, 30 10", "click at 5 5\nclick at 6 6", "done Drawn.")
+    result = k.run("draw a house")
+    assert result.ok and k.ui.statuses[-1].message == "Drawn."
+    [question] = k.ui.asked
+    assert "draw and click in" in question[1] and "Untitled - Notepad" in question[1]
+    key, line, curve, *clicks = k.desktop.log
+    assert key == ("key", "b") and line == ("stroke", (0, 0), (400, 300))
+    assert curve[0] == "stroke" and len(curve) == 18 and curve[1] == (80, 60) and curve[-1] == (240, 60)
+    assert clicks == [("click_point", (0.05, 0.05), "left", 1), ("click_point", (0.06, 0.06), "left", 1)]
+    assert all(c["images"] for c in k.backend.calls) and "not marked as done" in k.prompts[1]
+    assert [s.action for s in result.steps] == ["key", "draw", "draw", "click", "click"]
+
+
+def test_no_means_that_nothing_is_drawn(paint):
+    k = paint("draw 0 0, 50 50")
+    k.ui.confirm_answer = False
+    assert k.run().outcome == "declined" and k.desktop.log == []
+
+
+def test_the_second_single_click_asks_for_the_whole_window(paint):
+    k = paint("click at 5 5", "click at 6 6", "click at 7 7", "done ok")
+    assert k.run().ok and len(k.desktop.log) == 3
+    assert ["Unknown target" in a[1] for a in k.ui.asked] == [True, False]
+
+
+def test_the_next_command_asks_again(paint):
+    k = paint("draw 0 0, 50 50", "done ok", "draw 0 0, 50 50", "done ok")
+    assert k.run().ok and k.run().ok and len(k.ui.asked) == 2
+
+
+def test_points_stop_when_the_window_moves_or_another_one_comes(paint):
+    k = paint("draw 0 0, 9 9\ndraw 1 1, 9 9\ndraw 2 2, 9 9", "done ok")
+    window = k.desktop.window_list[0]
+    k.desktop.on_action = lambda *_: k.desktop.window_list.__setitem__(0, replace(window, rect=Rect(5, 0, 805, 600)))
+    k.run()
+    assert len(k.desktop.log) == 1 and "not where the screenshot shows it" in k.prompts[1]
+    assert k.backend.calls[1]["images"]
+
+
+def test_drawing_may_take_more_calls(paint):
+    k = paint(*["draw 0 0, 50 50"] * 60)
+    assert k.run().outcome == "failed" and len(k.backend.calls) == MAX_DRAW_CALLS
+
+
+# Marks
+
+
+def test_marks_are_shown_and_are_no_steps(kit):
+    k = kit("circle 1 Here\nnote Then type a name\nhighlight 2\ndone")
+    result = k.run("where do i save?")
+    assert result.ok and result.steps == []
+    assert k.executor.done == [
+        ("circle", "Save", "Here"),
+        ("note", None, "Then type a name"),
+        ("highlight", "Name", ""),
+    ]
+
+
+def test_a_mark_that_cannot_be_shown(kit):
+    k = kit("circle 1", "done It is gone.", errors={"mark": TargetNotFound("Save is gone.")})
+    assert k.run().ok and "Save is gone." in k.prompts[1] and k.backend.calls[1]["images"]
 
 
 def test_same_screen_and_same_reply_is_a_failure(kit):

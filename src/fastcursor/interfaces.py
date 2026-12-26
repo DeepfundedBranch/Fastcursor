@@ -6,12 +6,14 @@ implementation of it. Nothing outside `fastcursor.win` may call the Windows API.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Protocol
 
-from .model import AppEntry, Element, Monitor, RecordedEvent, Status, Target, WindowInfo
+from .model import AppEntry, Element, Mark, Monitor, RecordedEvent, Status, Target, WindowInfo
+
+PICTURE_SIDE = 1568  # pixels
 
 
 class Surface(Protocol):
@@ -54,7 +56,7 @@ class Surface(Protocol):
     def settle(self, quiet_ms: int = 50, limit_ms: int = 2000, stop: Callable[[], bool] | None = None) -> bool:
         """Wait until nothing changed for quiet_ms. False when limit_ms passed first."""
 
-    def screenshot(self, max_side: int = 1280) -> bytes:
+    def screenshot(self, max_side: int = PICTURE_SIDE) -> bytes:
         """JPEG of the active window or viewport."""
 
 
@@ -93,6 +95,9 @@ class Browser(Surface, Protocol):
 
         `hold` and `level` as in Desktop.place(). None for a message box of the page, which only click() can answer.
         """
+
+    def size(self) -> tuple[float, float]:
+        """Width and height of the viewport in CSS pixels."""
 
     def catch_up(self, stop: Callable[[], bool] | None = None) -> None:
         """Wait until the page has handled the real input until now. Raises ActionFailed after 2 seconds."""
@@ -148,6 +153,17 @@ class Desktop(Surface, Protocol):
         The button also waits until the program has handled the movement. For a page, `catch_up` is Browser.catch_up().
         """
 
+    def stroke(
+        self,
+        points: Sequence[tuple[int, int]],
+        go_on: Callable[[], bool],
+        catch_up: Callable[[], None] | None = None,
+    ) -> bool:
+        """Hold the left button along these pixels of the window in front, as a pen does.
+
+        When go_on() says no, the button goes up on the way. Then the answer is False. `catch_up` as in drag().
+        """
+
     # Windows and apps
     def foreground(self) -> WindowInfo | None:
         """The window in front. None for our own windows and for the secure desktop."""
@@ -185,6 +201,9 @@ class Desktop(Surface, Protocol):
 
     def monitors(self) -> list[Monitor]: ...
 
+    def screen_pictures(self, max_side: int = PICTURE_SIDE) -> list[bytes]:
+        """One JPEG per monitor, the main one first."""
+
     # Hotkeys, tray, recording
     def add_hotkey(self, keys: str, callback: Callable[[], None]) -> None:
         """RegisterHotKey. Raises FastcursorError when another program owns the keys."""
@@ -219,6 +238,12 @@ class UI(Protocol):
 
     def status(self, status: Status) -> None: ...
 
+    def mark(self, mark: Mark) -> None:
+        """Show it on top of all windows for some seconds. It lets every click through."""
+
+    def unmark(self, notes: bool = True) -> None:
+        """Take the marks away. Without `notes`, a note that belongs to no place stays."""
+
     def edit_route(self, name: str, template: str, steps: list[str], typed: list[tuple[str, str]]) -> RouteForm | None:
         """Show the save form. `typed` is (suggested parameter name, text that was typed)."""
 
@@ -249,7 +274,7 @@ class Backend(Protocol):
         *,
         tier: str,  # "haiku", "sonnet" or "opus"
         new: bool = False,  # start a new conversation (use the warm one)
-        image: bytes | None = None,  # JPEG
+        images: Sequence[bytes] = (),  # JPEG
         stop: Callable[[], bool] | None = None,
     ) -> Reply:
         """Send one message, return the whole reply. Raises ClaudeUnavailable, LimitReached or Stopped."""

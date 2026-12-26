@@ -16,7 +16,7 @@ from .model import StepResult
 KEEP_DAYS = 30
 CLOSE_LIMIT_S = 2.0
 # The text of these actions is one of our own words. A single character key is not: it can be part of a password.
-_OPEN_TEXT = {"key", "scroll", "window", "drag"}
+_OPEN_TEXT = {"key", "scroll", "window", "drag", "draw"}
 _CHARACTER = re.compile(r"(?:shift\+)?.", re.IGNORECASE | re.DOTALL)
 
 

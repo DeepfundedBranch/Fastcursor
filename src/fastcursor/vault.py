@@ -25,6 +25,7 @@ from .model import (
     ACTIONS,
     CHROME,
     DIRECTIONS,
+    MAX_CORNERS,
     WINDOWS,
     Route,
     Step,
@@ -33,6 +34,7 @@ from .model import (
     drag_way,
     fill,
     params_in,
+    stroke,
 )
 
 MAX_STEPS = 200
@@ -50,6 +52,7 @@ _OPTIONS = {  # keys that an action can have next to its own
     "type": ("into", "replace", "in"),
     "key": ("in",),
     "scroll": ("amount", "into", "in"),
+    "draw": ("into",),
 }
 _ON_TARGET = ("click", "drag", "wait_for")  # actions with a target instead of a text
 _TARGET = {"role": "role", "name": "name", "id": "automation_id", "window": "window", "app": "app", "in": "surface"}
@@ -96,6 +99,8 @@ def _target_data(target: Target) -> _Inline:
 def _step_data(step: Step) -> dict[str, Any]:
     """Only the fields that mean something for the action, and only when they are not the default."""
     target = _target_data(step.target) if step.target else _Inline()
+    if step.action == "draw":
+        target.pop("point", None)  # it is the first one of the line
     options = {  # key -> (value, default)
         "into": (target, {}),
         "button": (step.button, "left"),
@@ -203,6 +208,18 @@ def _read_drag(data: dict) -> Step:
     return Step("drag", target, text)
 
 
+def _read_draw(data: dict) -> Step:
+    text = " ".join(_text(data["draw"], "draw").split())
+    if not (way := stroke(text)):
+        raise ValueError(
+            f"draw needs line or curve and 2 to {MAX_CORNERS} points in percent of the window: line 10 20, 60 20"
+        )
+    window = data.get("into")
+    if not isinstance(window, dict) or not window or window.keys() - {"window", "app", "in"}:
+        raise ValueError('draw needs "into" with the window: {window: Paint, app: mspaint.exe}')
+    return Step("draw", _read_target(window | {"point": list(map(str, way[0]))}, "into"), text)
+
+
 def _action_text(action: str, value: Any) -> str:
     text = _text(value, action)
     match action:
@@ -235,6 +252,8 @@ def _read_step(data: Any) -> Step:
 
     if action == "drag":
         return _read_drag(data)
+    if action == "draw":
+        return _read_draw(data)
     amount = data.get("amount", "1")
     if not (isinstance(amount, str) and re.fullmatch("[0-9]{1,3}", amount) and 1 <= int(amount) <= MAX_AMOUNT):
         raise ValueError(f"amount must be a whole number from 1 to {MAX_AMOUNT}")

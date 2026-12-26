@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ctypes
+import itertools
+import math
 import threading
 import time
 from types import SimpleNamespace
@@ -231,6 +233,61 @@ def test_a_program_that_does_not_answer_gets_nothing(win):
     stopped = []
     assert not sent.drag((100, 100), (900, 300), lambda: not stopped, lambda: stopped.append(1) or time.sleep(0.2))
     assert win.events[-1] == UP and win.trail[-1] == (100, 100)
+
+
+def test_stroke_goes_through_every_corner(win):
+    kept, shown = [], []
+    points = [(100, 100), (900, 100), (900, 100), (900, 300), (100, 101)]
+    assert sent.stroke(points, yes, lambda: kept.append(win.place), lambda: shown.append(win.place))
+    assert win.events[:2] == [MOVE, DOWN] and win.events[-2:] == [MOVE, UP]
+    assert [e for e in win.events if e != MOVE] == [DOWN, UP]
+    assert all(point in win.trail for point in points)
+    assert max(math.dist(a, b) for a, b in itertools.pairwise(win.trail)) < 26
+    assert all(x == 900 or y == 100 for x, y in win.trail[: win.trail.index((900, 300))])  # no short cuts
+    assert len(kept) > 60 and shown == [(100, 100), (900, 100), (900, 300), (100, 101)]
+
+
+def test_a_small_curve_is_quick(win):
+    points = [(round(500 + 90 * math.cos(n / 10)), round(500 + 90 * math.sin(n / 10))) for n in range(64)]
+    shown = []
+    assert sent.stroke(points, yes, yes, lambda: shown.append(win.place))
+    assert win.now < 0.8 and 15 < len(shown) < 30
+
+
+def test_a_stopped_stroke_ends_where_it_is(win):
+    assert not sent.stroke([(100, 100), (900, 100)], lambda: win.now < 0.1, yes, yes)
+    assert win.events[-2:] == [MOVE, UP] and 200 < win.trail[-1][0] < 600
+    win.events.clear()
+    assert not sent.stroke([(100, 100), (900, 100)], lambda: False, yes, yes)
+    with pytest.raises(ActionFailed, match="not on any screen"):
+        sent.stroke([(100, 100), (9000, 100)], yes, yes, yes)
+    assert win.events == []
+
+
+def test_the_app_that_closes_and_an_error_end_the_stroke(win):
+    win.on_sleep = lambda: win.now > 0.1 and sent.let_go()
+    assert not sent.stroke([(100, 100), (900, 100)], yes, yes, yes)
+    assert win.events[-1] == UP and win.events.count(UP) == 1
+
+    def silent():
+        raise ActionFailed("The window does not answer.")
+
+    with pytest.raises(ActionFailed, match="answer"):
+        sent.stroke([(100, 100), (900, 100)], yes, silent, yes)
+    assert win.events[-1] == UP
+
+
+def test_the_user_who_moves_the_mouse_during_a_stroke_is_seen(win):
+    seen = []
+
+    def pushed():
+        if 0.05 < win.now < 0.15:
+            win.place = (win.place[0], win.place[1] + 5)
+        seen.append(sent.user_moved_pointer())
+
+    win.on_sleep = pushed
+    assert not sent.stroke([(100, 100), (900, 100)], lambda: not any(seen), yes, yes)
+    assert win.events[-1] == UP
 
 
 def test_pointer_guard(win):

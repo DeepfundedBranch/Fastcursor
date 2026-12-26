@@ -78,5 +78,5 @@ def screenshot(area: Rect, max_side: int) -> bytes:
         raise ActionFailed(f"Windows did not allow a screenshot: {e}") from e
     image.thumbnail((max_side, max_side))
     out = io.BytesIO()
-    image.save(out, "JPEG", quality=60)
+    image.save(out, "JPEG", quality=75)
     return out.getvalue()
