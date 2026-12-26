@@ -251,14 +251,15 @@ def test_drag_on_a_page(rig, chrome, site, show, zoom, size):
     show(f"at {size:.0%} the last level is {said(chrome)}")
 
 
-def test_drag_on_a_page_that_is_busy(rig, chrome, site):
+def test_drag_on_a_page_that_is_busy(rig, chrome, site, show):
     """It answers nothing for longer than the whole movement."""
     executor = rig(chrome)
     executor.run_step(Step("navigate", text=f"{site}/drag.html"))
     busy = "() => { const end = performance.now() + 900; while (performance.now() < end); }"
     chrome._run(chrome._tab().world, f"document.addEventListener('pointerdown', {busy}, {{once: true}})")
-    executor.run_step(Step("drag", on_page("Card"), onto=on_page("Done list")))
+    result = executor.run_step(Step("drag", on_page("Card"), onto=on_page("Done list")))
     assert until(lambda: said(chrome) == "dropped card"), said(chrome)
+    show(f"drag on a busy page: {result.ms}")
 
 
 def test_visible_click_on_a_page(rig, chrome, site, show):

@@ -584,9 +584,8 @@ class Executor:
                 return self._desktop.click_at(*pixel, step.button, step.amount)
         match step.action:
             case "drag":
-                catch_up = (
-                    partial(self._browser.catch_up, self.control.is_stopped) if surface is self._browser else None
-                )
+                page = surface is self._browser
+                catch_up = partial(self._browser.catch_up, lambda: not self._go_on()) if page else None
                 done = self._desktop.drag(*self._way(surface, step, element, onto), self._go_on, catch_up)
                 surface.mark()  # what the drop changes comes after this moment
                 return "send_input" if done else ""

@@ -4,6 +4,10 @@ name: windows
 on:
   push:
   workflow_dispatch:
+    inputs:
+      only:
+        description: 'Only some tests, for example: tests/windows/test_mouse.py -k busy'
+        default: ""
 permissions:
   contents: read
 concurrency:
@@ -26,6 +30,7 @@ jobs:
           cache-dependency-path: pyproject.toml
       - run: pip install -e .[dev]
       - name: Speech model
+        if: "!inputs.only"
         run: python -m fastcursor get-voice
         env:
           FASTCURSOR_DATA: D:\speech
@@ -41,11 +46,36 @@ jobs:
           Get-Process SystemPropertiesPerformance -ErrorAction SilentlyContinue | Stop-Process -PassThru
           Get-CimInstance Win32_PageFileUsage | Format-List Name, AllocatedBaseSize, CurrentUsage
           Get-CimInstance Win32_OperatingSystem | Format-List TotalVisibleMemorySize, FreePhysicalMemory, FreeVirtualMemory
+      # Runners are slow for about a minute, four minutes after their start. This finds out why.
+      - name: Watch the load
+        shell: powershell
+        run: |
+          @'
+          while ($true) {
+            $busy = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | Where-Object Name -notin "_Total", "Idle"
+            $cpu = $busy | Sort-Object PercentProcessorTime -Descending | Select-Object -First 5
+            $io = $busy | Sort-Object IODataBytesPersec -Descending | Select-Object -First 3
+            $disk = (Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk -Filter "Name='_Total'").CurrentDiskQueueLength
+            $line = "{0:HH:mm:ss} queue {1} | {2} | {3}" -f (Get-Date), $disk,
+              (($cpu | ForEach-Object { "$($_.Name) $($_.PercentProcessorTime)%" }) -join ", "),
+              (($io | ForEach-Object { "$($_.Name) $([int]($_.IODataBytesPersec / 1MB))MB/s" }) -join ", ")
+            Add-Content D:\load.txt $line
+            Start-Sleep 5
+          }
+          '@ | Set-Content D:\load.ps1
+          Start-Process powershell "-ExecutionPolicy Bypass -File D:\load.ps1" -WindowStyle Hidden
       - name: Tests
-        run: python -m pytest -v -ra --tb=short --durations=15 -o console_output_style=classic
+        shell: bash
+        env:
+          ONLY: ${{ inputs.only }}
+        run: python -m pytest -v -ra --tb=short --durations=15 -o console_output_style=classic $ONLY
+      - name: The load
+        if: always()
+        shell: powershell
+        run: Get-Content D:\load.txt
       # PowerShell 5.1, as on a normal PC, and folder names with a space and an apostrophe.
       - name: Install script
-        if: always()
+        if: always() && !inputs.only
         shell: powershell
         run: |
           New-Item -ItemType Directory -Force "D:\it's my vault" | Out-Null
@@ -58,14 +88,14 @@ jobs:
           exit $LASTEXITCODE
       # The runner is an administrator and has no Claude login, so doctor must report exactly these problems.
       - name: Doctor
-        if: always()
+        if: always() && !inputs.only
         shell: powershell
         run: |
           & "D:\fast cursor\venv\Scripts\fastcursor.exe" doctor
           "exit code: $LASTEXITCODE"
           exit 0
       - name: Bench (cloud numbers, not a home PC)
-        if: always()
+        if: always() && !inputs.only
         shell: powershell
         run: |
           & "D:\fast cursor\venv\Scripts\fastcursor.exe" bench --no-claude

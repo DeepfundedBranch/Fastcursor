@@ -8,6 +8,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
+from concurrent.futures import Future
 
 from .. import keys as key_names
 from ..errors import ActionFailed
@@ -128,12 +129,15 @@ def drag(start: tuple[int, int], end: tuple[int, int], go_on: Callable[[], bool]
         with _pointer:
             _held_from = start
             _point_and_send(*start, [_mouse(_button("left")[0])])
+        aside = tuple(e + (s > e) - (s < e) for s, e in zip(start, end, strict=True))  # one pixel back
         for seconds in (_DRAG_S, _DRAG_END_S):  # the second time, the pointer stays at the end
             if not _glide(*end, go_on, seconds):
                 return False
-            catch_up()
-        if not go_on():
-            return False
+            ready = _in_background(catch_up)
+            while not ready.done():  # like a hand that is never quite still: Windows handles a drag only on movements
+                if not (_glide(*aside, go_on, _GLIDE_STEP_S) and _glide(*end, go_on, _GLIDE_STEP_S)):
+                    return False
+            ready.result()
         with _pointer:
             if not _held_from:  # the app closes
                 return False
@@ -142,6 +146,19 @@ def drag(start: tuple[int, int], end: tuple[int, int], go_on: Callable[[], bool]
         return True
     finally:
         let_go()
+
+
+def _in_background(work: Callable[[], None]) -> Future[None]:
+    answer: Future[None] = Future()
+
+    def run() -> None:
+        try:
+            answer.set_result(work())
+        except Exception as error:
+            answer.set_exception(error)
+
+    threading.Thread(target=run, name="drag", daemon=True).start()
+    return answer
 
 
 def let_go() -> None:
