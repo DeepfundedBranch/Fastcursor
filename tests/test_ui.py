@@ -17,8 +17,10 @@ from fastcursor.ui.tk_ui import TkUI
 
 try:
     tk.Tk().destroy()
-except tk.TclError:
-    pytest.skip("no screen", allow_module_level=True)
+except tk.TclError as error:
+    if sys.platform == "win32":  # there is always a screen, so this is a real problem
+        raise
+    pytest.skip(f"no screen: {error}", allow_module_level=True)
 
 # The method "thread": a hanging Tk main loop never runs the signal handler of the default method.
 pytestmark = pytest.mark.timeout(30, method="thread")

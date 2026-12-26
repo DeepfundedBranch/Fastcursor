@@ -1,4 +1,5 @@
 import os
+import sys
 import time
 import tkinter
 from pathlib import Path
@@ -97,8 +98,10 @@ def run(settings, monkeypatch, capsys):
 def screen():
     try:
         tkinter.Tk().destroy()
-    except tkinter.TclError:
-        pytest.skip("no screen")
+    except tkinter.TclError as error:
+        if sys.platform == "win32":  # there is always a screen, so this is a real problem
+            raise
+        pytest.skip(f"no screen: {error}")
 
 
 def test_everything_is_measured_and_closed(run, screen):
