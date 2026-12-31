@@ -5,7 +5,7 @@ Installs or updates fastcursor for the current user. No administrator rights are
 .\install.ps1 -Vault "D:\Obsidian\Main\fastcursor" -Autostart
 #>
 param(
-    [string]$Dir = "D:\fastcursor",
+    [string]$Dir = "",            # normally D:\fastcursor, or fastcursor in the user folder on a PC without a hard disk D:
     [string]$Vault = "",          # folder inside the Obsidian vault for the route files
     [switch]$Autostart,           # start with Windows, in the tray
     [switch]$NoVoice,             # without the speech model for voice commands (650 MB)
@@ -59,6 +59,10 @@ if ($identity.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -
     throw "This window runs as administrator. Open a normal PowerShell window and start the script again."
 }
 
+if (-not $Dir) {
+    $second = ([IO.DriveInfo]"D").DriveType -eq "Fixed"  # not a DVD drive or a USB stick
+    $Dir = if ($second) { "D:\fastcursor" } else { Join-Path $env:USERPROFILE "fastcursor" }
+}
 $Dir = Get-FullPath $Dir
 $venv = Join-Path $Dir "venv"
 $data = Join-Path $Dir "data"
@@ -116,6 +120,8 @@ New-Shortcut ([Environment]::GetFolderPath("Programs"))
 if ($Autostart) { New-Shortcut ([Environment]::GetFolderPath("Startup")) }
 
 Write-Host "Installed in $Dir. Start it from the Start menu: fastcursor"
+Write-Host "Your settings and routes: $data"
+Write-Host "To check the installation again: & '$venv\Scripts\fastcursor.exe' doctor"
 if (-not $NoDoctor) {
     $ErrorActionPreference = "Continue"
     & "$venv\Scripts\fastcursor.exe" doctor

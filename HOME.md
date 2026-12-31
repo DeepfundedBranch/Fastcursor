@@ -3,20 +3,24 @@
 About 10 minutes, plus the time for a download of 650 MB. Do not use an administrator window for any step: its title bar begins with
 "Administrator".
 
+This page uses `D:\fastcursor`. On a PC without a hard disk `D:`, the app goes to `fastcursor` in your user folder. Use
+that folder instead then, and `$HOME\fastcursor-source` for the files. The installer shows the paths at its end.
+
 ## 1. Before you start
 
 1. Install **Python 3.12 or newer**, if it is missing: `winget install --id Python.Python.3.13 --scope user`
 2. Install **Chrome**, if it is missing: `winget install -e --id Google.Chrome`. fastcursor uses it with a profile of its
    own for commands on websites. Another browser can stay your normal one.
-3. Install **Claude Code** and log in with your Pro plan: run `claude` once in a terminal and follow the login.
+3. Optional: install **Claude Code** and log in with your own plan: run `claude` once in a terminal and follow the login.
+   Without it, built-in commands, saved routes, voice and numbers work, and `doctor` shows a problem at "Claude login".
+   Then skip the next two steps.
 4. Open claude.ai, **Settings, Usage**, and turn **usage credits off**. This is the only complete protection against paid
    usage. fastcursor cannot check or change this setting.
 5. Make sure that the variable `ANTHROPIC_API_KEY` is **not** set. If it is set, fastcursor does not call Claude.
 
 ## 2. Install
 
-1. Get the files. This needs Git (`winget install -e --id Git.Git`). The repository is private, so Git may ask for your
-   GitHub login in the browser. Use this folder name, because the app itself goes to `D:\fastcursor`:
+1. Get the files. This needs Git (`winget install -e --id Git.Git`). Use this folder name, because the app itself goes to `D:\fastcursor`:
 
    ```powershell
    git clone https://github.com/DeepfundedBranch/Fastcursor.git D:\fastcursor-source
@@ -31,7 +35,7 @@ About 10 minutes, plus the time for a download of 650 MB. Do not use an administ
 
 - `-Vault` is a folder inside your Obsidian vault for the routes. The vault must exist, the folder is created. Without
   `-Vault`, routes go to `D:\fastcursor\data\routes`.
-- `-Dir C:\fastcursor` installs to another place. The default is `D:\fastcursor`.
+- `-Dir C:\fastcursor` installs to another place.
 - `-Autostart` starts fastcursor with Windows. Together with hands-free use, no key is needed after the login.
 - `-NoVoice` leaves out the speech model for voice commands. It is a download of 650 MB and needs about 0.8 GB of RAM.
 

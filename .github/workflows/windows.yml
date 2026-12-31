@@ -65,6 +65,18 @@ jobs:
           Get-Content "D:\fast cursor\data\settings.toml" | Select-String vault_dir
           & "D:\fast cursor\venv\Scripts\fastcursor.exe" --version
           exit $LASTEXITCODE
+      # As on another PC: no options and no hard disk D:, which a letter without a drive stands for.
+      - name: Install script without a hard disk D
+        if: always() && !inputs.only
+        shell: powershell
+        run: |
+          (Get-Content .\install.ps1 -Raw).Replace('[IO.DriveInfo]"D"', '[IO.DriveInfo]"Q"') | Set-Content .\install-q.ps1
+          powershell -ExecutionPolicy Bypass -File .\install-q.ps1 -AllowElevated -NoVoice -NoDoctor
+          if ($LASTEXITCODE -ne 0) { throw "install failed" }
+          & "$env:USERPROFILE\fastcursor\venv\Scripts\fastcursor.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "start failed" }
+          if (-not (Test-Path "$env:USERPROFILE\fastcursor\data\settings.toml")) { throw "no settings" }
+          Remove-Item .\install-q.ps1
       # The runner is an administrator and has no Claude login, so doctor must report exactly these problems.
       - name: Doctor
         if: always() && !inputs.only
