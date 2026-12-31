@@ -147,6 +147,19 @@ def test_nothing_happens_next_to_a_protected_game(make):
     assert rig.actions == []
 
 
+def test_anti_cheat_software_may_run_but_its_windows_are_left_alone(make):
+    rig = make(screen=[element("button", "OK")])
+    rig.desktop.processes |= {"vgc.exe", "vgtray.exe", "faceitservice.exe", "beservice.exe", "riotclientservices.exe"}
+    rig.step("click", OK)
+    assert len(rig.actions) == 1
+    rig.desktop.window_list = [WindowInfo(5, "Vanguard", "vgtray.exe")]
+    with pytest.raises(ProtectedApp, match="anti-cheat"):
+        rig.step("click", OK)
+    with pytest.raises(ProtectedApp, match="anti-cheat"):
+        rig.step("window", text="close")
+    assert len(rig.actions) == 1
+
+
 def test_check_front(make, monkeypatch):
     monkeypatch.setattr("os.getpid", lambda: 77)
     box = WindowInfo(9, "fastcursor", "pythonw.exe", 77)

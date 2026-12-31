@@ -9,8 +9,8 @@ def test_first_start_creates_editable_files_that_match_the_defaults(tmp_path):
     assert (tmp_path / "data" / config.SETTINGS_FILE).exists()
     plain = config.Settings(data_dir=settings.data_dir, games=settings.games)
     assert settings == plain
-    assert {"cs2.exe", "faceit.exe", "leagueclient.exe", "league of legends.exe"} <= settings.games
-    assert "steam.exe" not in settings.games
+    assert {"cs2.exe", "valorant-win64-shipping.exe", "league of legends.exe", "r5apex.exe"} <= settings.games
+    assert not settings.games & (config.ANTI_CHEATS | config._NO_GAMES | {"steam.exe"})
 
 
 def test_user_settings_and_byte_order_mark(tmp_path):
@@ -19,6 +19,55 @@ def test_user_settings_and_byte_order_mark(tmp_path):
     settings = config.load(tmp_path)
     assert settings.vault_dir == "D:\\Vault\\routes" and settings.quiet_ms == 80
     assert settings.games == {"mygame.exe"}
+
+
+OLD_GAMES = """\
+# Protected games and launchers. One process name per line, as Task Manager shows it on the Details tab.
+# When one of these starts, fastcursor removes its hooks and exits. Start it again yourself afterwards.
+# Lines that start with # are ignored.
+
+# Counter-Strike
+cs2.exe
+csgo.exe
+
+# FACEIT
+faceit.exe
+faceitclient.exe
+faceit_ac.exe
+
+# League of Legends and other Riot games
+league of legends.exe
+leagueclient.exe
+leagueclientux.exe
+leagueclientuxrender.exe
+riotclientservices.exe
+riotclientux.exe
+riot client.exe
+valorant.exe
+valorant-win64-shipping.exe
+
+# Games with their own anti-cheat start one of these
+easyanticheat.exe
+easyanticheat_eos.exe
+beservice.exe
+
+# Not listed on purpose, because they run all day and would keep fastcursor closed:
+# steam.exe
+# vgtray.exe
+# vgc.exe
+# faceitservice.exe
+"""
+
+
+def test_an_old_list_loses_the_launchers_and_the_anti_cheats_once(tmp_path):
+    path = tmp_path / config.GAMES_FILE
+    path.write_text(OLD_GAMES + "\n# mine\nMyGame.exe  # note\n", "utf-8")
+    assert config.load(tmp_path).games == config.parse_games(config.DEFAULT_GAMES) | {"mygame.exe"}
+    new = path.read_text("utf-8")
+    assert "# mine\nMyGame.exe  # note\n" in new and "FACEIT\n" not in new and "\n\n\n" not in new
+    assert "start one of these" not in new and new.startswith(config.DEFAULT_GAMES.partition("# Other games")[0])
+    path.write_text(f"{new}riotclientservices.exe\n", "utf-8")
+    assert "riotclientservices.exe" in config.load(tmp_path).games  # the user wants it
 
 
 @pytest.mark.parametrize(

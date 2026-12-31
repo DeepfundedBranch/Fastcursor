@@ -17,7 +17,7 @@ GAMES_FILE = "protected_games.txt"
 SETTINGS_FILE = "settings.toml"
 
 DEFAULT_GAMES = """\
-# Protected games and launchers. One process name per line, as Task Manager shows it on the Details tab.
+# Protected games. One process name per line, as Task Manager shows it on the Details tab.
 # When one of these starts, fastcursor removes its hooks and exits. Start it again yourself afterwards.
 # Lines that start with # are ignored.
 
@@ -25,33 +25,54 @@ DEFAULT_GAMES = """\
 cs2.exe
 csgo.exe
 
-# FACEIT
-faceit.exe
-faceitclient.exe
-faceit_ac.exe
-
-# League of Legends and other Riot games
+# Riot games
 league of legends.exe
 leagueclient.exe
 leagueclientux.exe
 leagueclientuxrender.exe
-riotclientservices.exe
-riotclientux.exe
-riot client.exe
 valorant.exe
 valorant-win64-shipping.exe
 
-# Games with their own anti-cheat start one of these
-easyanticheat.exe
-easyanticheat_eos.exe
-beservice.exe
+# Other games with an anti-cheat
+fortniteclient-win64-shipping.exe
+r5apex.exe
+r5apex_dx12.exe
+rustclient.exe
+tslgame.exe
+escapefromtarkov.exe
+rainbowsix.exe
+destiny2.exe
+dayz_x64.exe
+overwatch.exe
+cod.exe
+gta5.exe
+gta5_enhanced.exe
 
+# Launchers and anti-cheat software do not count, because they can run all day. Only the game itself ends fastcursor.
+# So these are not in the list: vgc, vgtray, riotclientservices, faceit, easyanticheat, beservice, steam
+"""
+
+# These were in the list of older versions, and kept fastcursor closed without any game.
+_NO_GAMES = frozenset(
+    "faceit.exe,faceitclient.exe,faceit_ac.exe,riotclientservices.exe,riotclientux.exe,riot client.exe,"
+    "easyanticheat.exe,easyanticheat_eos.exe,beservice.exe".split(",")
+)
+_OLD_NOTES = frozenset(
+    """\
+# FACEIT
+# Games with their own anti-cheat start one of these
 # Not listed on purpose, because they run all day and would keep fastcursor closed:
 # steam.exe
 # vgtray.exe
 # vgc.exe
-# faceitservice.exe
-"""
+# faceitservice.exe""".splitlines()
+)
+_NEW_GAMES = DEFAULT_GAMES[DEFAULT_GAMES.index("# Other games") :]  # its last lines show that a file is up to date
+# fastcursor may run next to these, but never acts in their windows.
+ANTI_CHEATS = frozenset(
+    "vgc.exe vgtray.exe faceitclient.exe faceit_ac.exe faceitservice.exe easyanticheat.exe easyanticheat_eos.exe "
+    "beservice.exe".split()
+)
 
 DEFAULT_SETTINGS = """\
 # fastcursor settings. Restart fastcursor after a change.
@@ -192,6 +213,18 @@ def parse_games(text: str) -> frozenset[str]:
     return frozenset(line for line in lines if line)
 
 
+def _without_launchers(text: str) -> str:
+    """The list of an older version loses the launchers and the anti-cheat software, once. Own lines stay."""
+    note = _NEW_GAMES.partition("\n\n")[2]
+    if note in text or not parse_games(text) & _NO_GAMES:
+        return text
+    kept = [line for line in text.splitlines() if line not in _OLD_NOTES and not parse_games(line) & _NO_GAMES]
+    text = re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
+    text = text.replace("# Protected games and launchers.", "# Protected games.")
+    text = text.replace("# League of Legends and other Riot games", "# Riot games")
+    return f"{text}\n\n{_NEW_GAMES}"
+
+
 def _with_new_settings(text: str) -> str:
     """The file of an older version gets the settings that came later, each with its explanation."""
     for old, new in _REPLACED.items():
@@ -246,5 +279,9 @@ def load(data_dir: Path | None = None) -> Settings:
         raise FastcursorError(f"{path}: text_size must be 0, or from 100 to 225")
     if new != text:
         path.write_text(new, encoding="utf-8")
-    settings.games = parse_games((data_dir / GAMES_FILE).read_text(encoding="utf-8-sig"))
+    path = data_dir / GAMES_FILE
+    text = path.read_text(encoding="utf-8-sig")
+    if (new := _without_launchers(text)) != text:
+        path.write_text(new, encoding="utf-8")
+    settings.games = parse_games(new)
     return settings
