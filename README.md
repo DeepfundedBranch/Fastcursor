@@ -13,25 +13,31 @@ clickable by its number. For each command, fastcursor tries in this order:
 
 ## Try it
 
-You need Windows 11, about 2 GB of space, and 10 minutes plus a download of 650 MB.
+You need Windows 11, about 2 GB of space, your own Claude subscription (Pro is enough), and 10 minutes plus a download of
+650 MB.
 
-1. Open PowerShell, but **not** as administrator, and install Python and Chrome if they are missing:
+1. Open PowerShell, but **not** as administrator, and install what is missing:
 
    ```powershell
    winget install --id Python.Python.3.13 --scope user
    winget install -e --id Google.Chrome
+   winget install -e --id Anthropic.ClaudeCode
    ```
 
-2. On this page, click **Code**, then **Download ZIP**, and extract the file.
-3. Open the extracted folder that contains `install.ps1`. Click the address bar of the Explorer, type `powershell` and press
+2. Open a new PowerShell window, run `claude`, and log in with **your own** subscription in the browser. Then close it. On
+   claude.ai, turn off **usage credits** under Settings, Usage, so that nothing can cost extra.
+3. On this page, click **Code**, then **Download ZIP**, and extract the file.
+4. Open the extracted folder that contains `install.ps1`. Click the address bar of the Explorer, type `powershell` and press
    Enter. Then run:
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\install.ps1
    ```
 
-4. Start **fastcursor** from the Start menu. It has only a tray icon. Say "Hey Jarvis, open notepad", or tap Ctrl+Shift+Space
+5. Start **fastcursor** from the Start menu. It has only a tray icon. Say "Hey Jarvis, open notepad", or tap Ctrl+Shift+Space
    and type `open notepad`. "Hey Jarvis, help" shows what else works.
+
+If the installer reports a **PROBLEM**, [HOME.md](HOME.md) explains it.
 
 **Read this first**
 
@@ -39,9 +45,11 @@ You need Windows 11, about 2 GB of space, and 10 minutes plus a download of 650 
   is no guarantee.
 - The microphone is on while it runs. Speech is recognised on the PC and is not sent anywhere as sound. "Hey Jarvis, stop
   listening" turns it off.
-- **Claude is optional.** Without it, built-in commands, saved routes, voice and numbers work. With it, the text of your command,
-  a list of what is on the screen, and a picture of the window in front go to Anthropic.
-- Claude runs only through your own Claude Code login, and this project contains no key. Anthropic
+- **Pictures go to Anthropic.** When a command needs Claude, its text, a list of what is on the screen, and a picture of the
+  window in front are sent. "Hey Jarvis, screenshots off" sends pictures only when they are needed. Built-in commands and
+  saved routes send nothing.
+- Everybody uses their own Claude Code login and their own plan limit. This project contains no key and no login. Without
+  Claude, built-in commands, saved routes, voice and numbers still work. Anthropic
   [does not permit developers to offer claude.ai login in their apps](https://code.claude.com/docs/en/legal-and-compliance).
   That page does not say how this applies to code that each person runs with their own login, so decide for yourself.
 - Quit it before you play a game with an anti-cheat. See "Games" in [HOME.md](HOME.md).
