@@ -14,7 +14,7 @@ from typing import NamedTuple
 from rapidfuzz import fuzz
 
 from . import locate, safety
-from .config import Settings
+from .config import ANTI_CHEATS, Settings
 from .control import RunControl
 from .errors import (
     ActionFailed,
@@ -328,6 +328,8 @@ class Executor:
     def _check_window(self, window: WindowInfo) -> None:
         if window.app in self._settings.games:
             raise ProtectedApp(f"{window.app} is a protected game.")
+        if window.app in ANTI_CHEATS:
+            raise ProtectedApp(f"{window.app} is anti-cheat software. fastcursor does nothing in its windows.")
         if reason := self._desktop.blocked_reason(window):
             raise NeedsHigherRights(reason)
 

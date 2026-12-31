@@ -141,9 +141,12 @@ Routes are Markdown files that you can edit in Obsidian. The format is in [docs/
 
 ## 5. Games
 
-When a protected game or launcher starts, fastcursor removes its hooks and exits. It does not come back by itself: start
-it again after the game. The list is `D:\fastcursor\data\protected_games.txt`. **Add every game that you play with
-anti-cheat**, one process name per line.
+When a protected game starts, fastcursor removes its hooks and exits. It does not come back by itself: start it again after
+the game. The list is `D:\fastcursor\data\protected_games.txt`. **Add every game that you play with anti-cheat**, one
+process name per line, as Task Manager shows it on the Details tab.
+
+Anti-cheat software and launchers do not matter. Vanguard, FACEIT, EasyAntiCheat, BattlEye, the Riot Client and Steam can
+keep running. fastcursor does not act in the windows of anti-cheat software.
 
 ## 6. Settings and files
 
@@ -165,7 +168,7 @@ Run `fastcursor doctor` first (see 2). It changes nothing.
 | Problem | Reason and solution |
 |---|---|
 | "Another program already uses the hotkey" | Change `hotkey`, `stop_hotkey` or `voice_hotkey` in `settings.toml` |
-| "... is running, so fastcursor does not start" | A protected program runs, for example the Riot Client in the background. Close it |
+| "... is running, so fastcursor does not start" | A protected game runs. Close it, or take it off the list in `protected_games.txt` |
 | "fastcursor already runs" | Look for its icon in the tray, also behind the small arrow |
 | "This window runs with administrator rights" | fastcursor does not act in such a window. This is intended |
 | Holding Ctrl+Shift+Space only opens the command box | `doctor` tells whether the speech model and a microphone are there |

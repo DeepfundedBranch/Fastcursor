@@ -57,8 +57,13 @@ Written while building, without asking. Each one can be changed.
   steps have a limit of 10 to 15 s, because they wait for an event that can really take that long.
 - **Game detection** reads the process list once a second and before each action. It uses names only and never opens a
   handle to a process, so it does not touch protected programs.
-- **Not in the default game list:** `steam.exe`, `vgc.exe`, `vgtray.exe` and `faceitservice.exe`. They can run all day,
-  and then fastcursor could never start. Remove the `#` to protect them too.
+- **Only games count, not anti-cheat software or launchers.** You asked for this: Vanguard, for example, runs from the
+  start of Windows, and after closing it Valorant needs a restart of the PC. So Vanguard, FACEIT, EasyAntiCheat, BattlEye,
+  the Riot Client and Steam may run next to fastcursor. An old list loses these names once, and your own lines stay.
+- **Games still end fastcursor.** EasyAntiCheat and BattlEye used to stand for all games that use them. Now some common
+  ones are in the list by name. Any other one has to be added by hand.
+- **fastcursor hides nothing from anti-cheat software and does not touch it.** It never acts in the windows of such a
+  program, also because closing one by mistake would cost a restart.
 - An unknown full-screen Direct3D program also blocks every action, and ends a recording.
 - **When fastcursor closes**, the process ends at once. It does not wait for calls that hang in another program, because a
   game may be starting.
