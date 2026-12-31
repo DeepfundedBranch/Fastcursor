@@ -6,14 +6,14 @@ import os
 import re
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from functools import partial
 from typing import NamedTuple
 
 from rapidfuzz import fuzz
 
-from . import locate, safety
+from . import dictation, locate, safety
 from .config import ANTI_CHEATS, Settings
 from .control import RunControl
 from .errors import (
@@ -101,7 +101,7 @@ class Executor:
         return self._browser if self._is_browser(self._desktop.foreground()) else self._desktop
 
     @contextmanager
-    def session(self) -> Iterator[None]:
+    def session(self, pause: bool = True) -> Iterator[None]:
         """Pause when the user moves the mouse. Hold it around several run_step() calls. Can be nested."""
         if self._in_session:
             yield
@@ -109,7 +109,7 @@ class Executor:
         self._in_session = True
         self._window, self._opened, self._starting, self._free = None, None, False, set()
         try:
-            with self._pointer:
+            with self._pointer if pause else nullcontext():
                 yield
         finally:
             self._in_session = False
@@ -132,6 +132,15 @@ class Executor:
         if error:
             raise error
         return result
+
+    def dictate(self, text: str) -> None:
+        """Type what the user says. Raises a FastcursorError when it fails.
+
+        Moving the mouse does not pause it: the user can be on the way to the next field.
+        """
+        with self.session(pause=False):
+            for step in dictation.steps(text):
+                self.run_step(step, source=dictation.SOURCE)
 
     def run(
         self,
@@ -219,6 +228,8 @@ class Executor:
             element = self._find(surface, step, step.target, element)
             if step.onto:
                 onto = self._find(surface, step, step.onto, onto)
+        if source == dictation.SOURCE and not (element and element.password) and not safety.takes_text(element, front):
+            raise ActionFailed("Nothing was typed, because no text field has the keyboard focus. Click into one.")
         with _timed(ms, "confirm"):
             if step.target or (surface is self._browser and not self._is_browser(front)):
                 front = self._desktop.foreground()  # finding the element can have changed it

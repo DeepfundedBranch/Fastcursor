@@ -10,6 +10,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import NamedTuple
 
 from . import keys, own, recording
 from .aloud import Aloud
@@ -37,6 +38,12 @@ STILL_RUNNING = "A command is still running. Stop it first."
 TAP_S = 0.3  # a shorter press of the shared hotkey opens the command box
 KEYS_UP_S = 1.0  # the longest wait until Ctrl and Shift are up too
 EXIT_LIMIT_S = 3.0  # a hung program must not keep fastcursor alive next to a game
+
+
+class Work(NamedTuple):
+    text: str
+    spoken: bool = False
+    dictation: int = 0  # not 0: only text to type, in the dictation with this number
 
 
 class SingleInstance:
@@ -87,7 +94,8 @@ class App:
             agent = ClaudeAgent(backend, self.executor, self.ui, usage, desktop, browser, settings, self.log)
         self.router = Router(desktop, browser, self.store, self.stats, self.executor, agent, self.ui, self.control)
         self.guard = GameGuard(desktop, settings.games, self._game_found, self.stop_recording)
-        self._work: queue.SimpleQueue[tuple[str, bool] | None] = queue.SimpleQueue()
+        self._work: queue.SimpleQueue[Work | None] = queue.SimpleQueue()
+        self._dictation = 1  # Stop raises it, so that the sentences that still wait are not typed
         self._busy = threading.Event()
         self._events: list[RecordedEvent] | None = None
         self._closing, self._closed = threading.Lock(), threading.Event()
@@ -115,7 +123,7 @@ class App:
             self.ui.set_text_size(self.settings.text_size)
         if self.voice:
             self._start_voice()
-        hands_free = [(self._hands_free_label, self._toggle_hands_free)] if self.ears else []
+        voice = [(self._hands_free_label, self._toggle_hands_free), (self._dictation_label, self._toggle_dictation)]
         self.desktop.show_tray(
             f"fastcursor. Hold {self.settings.hotkey} to talk, tap it to type"
             if one_key
@@ -124,7 +132,7 @@ class App:
             [
                 ("Command box", self.open_box),
                 ("Record a route", self.start_recording),
-                *hands_free,
+                *(voice if self.ears else []),
                 ("Quit", self.close),
             ],
         )
@@ -207,6 +215,8 @@ class App:
         if self._events is not None:
             self.stop_recording()
         else:
+            self._dictation += 1
+            self._set_dictation(False)
             self.control.stop()
             self.ui.unmark()
 
@@ -234,7 +244,7 @@ class App:
         else:
             self._busy.set()
             self.ui.spoken = spoken
-            self._work.put((command, spoken))
+            self._work.put(Work(command, spoken))
 
     def _tell(self, text: str) -> None:
         self.ui.notify(text)
@@ -242,8 +252,12 @@ class App:
 
     def _change(self, change: own.Change) -> None:
         name, value, message = change
-        if name == "hands_free" and not self.ears:
+        if name in ("hands_free", "dictation") and not self.ears:
             self.ui.notify("Voice commands are off. fastcursor doctor tells why.", error=True)
+            return
+        if name == "dictation":
+            self._set_dictation(value)
+            self.ui.notify(message)
             return
         try:
             self.settings.change(name, value)
@@ -257,17 +271,21 @@ class App:
 
     def _run_worker(self) -> None:
         while work := self._work.get():
-            command, spoken = work
             start = time.perf_counter()
             try:
-                result = self.router.handle(command, spoken)
+                if work.dictation:
+                    if work.dictation == self._dictation:
+                        self.router.dictate(work.text)
+                    continue
+                result = self.router.handle(work.text, work.spoken)
                 self.log.event("command", outcome=result.outcome, steps=len(result.results),
                                ms=round((time.perf_counter() - start) * 1000, 1))  # fmt: skip
             except Exception as e:  # a bug in one command must not end the app
                 self.log.event("crash", error=f"{type(e).__name__}: {e}")
                 self.ui.notify(f"Unexpected error: {type(e).__name__}: {e}", error=True)
             finally:
-                self._busy.clear()
+                if not work.dictation:  # the command after it can be waiting already
+                    self._busy.clear()
 
     # Voice
 
@@ -289,6 +307,8 @@ class App:
     def _set_hands_free(self) -> None:
         on = self.settings.hands_free
         self.ears.always = on
+        if not on:  # "stop listening" means the whole microphone
+            self._set_dictation(False)
         self.ui.set_voice(box=True, wake=own.first_wake_word(self.settings) if on else "")
 
     def _hands_free_label(self) -> str:
@@ -297,6 +317,29 @@ class App:
     def _toggle_hands_free(self) -> None:
         self.submit(f"hands free {'off' if self.settings.hands_free else 'on'}")
 
+    def _set_dictation(self, on: bool) -> None:
+        if self.ears and on != self.ears.dictating:
+            self.ears.dictating = on
+            self.ui.set_dictating(on, self._toggle_dictation)
+
+    def _dictation_label(self) -> str:
+        return f"Turn dictation {'off' if self.ears.dictating else 'on'}"
+
+    def _toggle_dictation(self) -> None:
+        self.submit(f"dictation {'off' if self.ears.dictating else 'on'}")
+
+    def _dictate(self, text: str, started: float) -> None:
+        """One sentence of a dictation."""
+        change = own.change(text, self.settings, 0)
+        if change and change[:2] == ("dictation", False):  # also without the wake word: ending it does no harm
+            self._change(change)
+        elif self.desktop.spoke_until() >= started:
+            return  # the app read something aloud, and the microphone heard it
+        elif self._busy.is_set():
+            self.ui.notify(f'"{text}" was not typed, because a command is running.')
+        else:
+            self._work.put(Work(text, dictation=self._dictation))
+
     def _expect(self, on: bool) -> None:
         """The ears wait for a command, or do not wait any more."""
         self.ui.set_listening(on)
@@ -304,7 +347,7 @@ class App:
             self._get_ready()
 
     def _no_microphone(self, problem: str) -> None:
-        if self.settings.hands_free:  # otherwise the user only wanted to type
+        if self.settings.hands_free or self.ears.dictating:  # otherwise the user only wanted to type
             self.ui.notify(f"Hands-free does not work now. {problem} It will try again.")
 
     def listen(self) -> None:
@@ -348,7 +391,10 @@ class App:
             self._listening.release()
 
     def _heard(self, text: str, sure: bool, started: float) -> None:
-        """The ears heard something. `sure`: with the wake word, or while the command box was open."""
+        """The ears heard something. `sure`: with the wake word, or while the command box was open.
+
+        Without that, it is for a question, or the word "stop", or a part of a dictation.
+        """
         command = clean(text)
         said = command.casefold()
         if self._closing.locked() or not command:
@@ -358,9 +404,12 @@ class App:
                 self.stop_recording()
         elif sure:
             self._spoken(command, started)
-        elif said in SAFE and not self.ui.answer(said, sure=False, since=started) and said in STOP:
-            if self._busy.is_set() or self.desktop.spoke_until() > started:
-                self.stop()
+        elif said in SAFE and self.ui.answer(said, sure=False, since=started):
+            pass
+        elif said in STOP and (self._busy.is_set() or self.desktop.spoke_until() > started or self.ears.dictating):
+            self.stop()
+        elif self.ears.dictating:
+            self._dictate(text, started)
 
     def _spoken(self, command: str, started: float, held: bool = False) -> None:
         """`started` is when the user began to speak, and `held` means with the key."""

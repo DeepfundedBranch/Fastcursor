@@ -19,7 +19,7 @@ class ShellUI(FakeUI):
     def __init__(self, **kw):
         super().__init__(**kw)
         self.boxes, self.recording, self.closed = 0, False, threading.Event()
-        self.listening = []
+        self.listening, self.dictating = [], False
         self.box_open, self.size, self.wake = False, 100, None
         self.question, self.said = None, []  # answer() gets one, and takes `question`
 
@@ -47,6 +47,9 @@ class ShellUI(FakeUI):
 
     def set_recording(self, on, on_stop):
         self.recording = on
+
+    def set_dictating(self, on, on_stop):
+        self.dictating, self.stop_dictating = on, on_stop
 
     def set_listening(self, on):
         self.listening.append(on)
@@ -290,7 +293,7 @@ class FakeEars:
 
     def __init__(self, heard, sign, problem, allowed):
         self.heard, self.sign, self.problem, self.allowed = heard, sign, problem, allowed
-        self.always, self.armed, self.closed = False, False, False
+        self.always, self.armed, self.closed, self.dictating = False, False, False, False
 
     def arm(self):
         self.armed = True
@@ -527,6 +530,107 @@ def test_without_a_microphone_only_hands_free_tells(free):
     free.settings.hands_free = False
     free.ears.problem("No device.")
     assert len(free.ui.notes) == 1
+
+
+# Dictation
+
+
+def typed(app):
+    return [entry[1:3] for entry in app.desktop.log if entry[0] in ("type", "key", "press")]
+
+
+@pytest.fixture
+def dictating(free):
+    free.desktop.screen = [element("edit", "Text", focused=True)]
+    free.ears.hear("Dictation on.")
+    assert free.ears.dictating and free.ui.dictating and "stop dictation" in free.ui.notes[-1]
+    return free
+
+
+def test_a_dictation_types_what_is_said(dictating):
+    dictating.ears.hear("Hello there. How are you?", sure=False)
+    dictating.ears.hear("Open Notepad.", sure=False)
+    wait_for(lambda: len(typed(dictating)) == 2)
+    assert "Hello there. How are you? " in str(typed(dictating)[0]) and "Open Notepad. " in str(typed(dictating)[1])
+    assert dictating.backend.calls == [] and ("launch", "Notepad") not in dictating.desktop.log
+    assert dictating.ui.statuses == []  # no panel for every sentence
+    dictating.ears.hear("Open Notepad.")  # with the wake word it is a command
+    wait_for(lambda: ("launch", "Notepad") in dictating.desktop.log)
+    assert dictating.ears.dictating
+
+
+@pytest.mark.parametrize(("words", "sure"), [("Stop dictation.", False), ("Dictation off.", True), ("Stop.", False)])
+def test_a_dictation_ends_by_voice(dictating, words, sure):
+    dictating.ears.hear(words, sure=sure)
+    assert not dictating.ears.dictating and not dictating.ui.dictating and dictating.ears.always
+    dictating.ears.hear("Hello.", sure=False)
+    assert dictating._work.empty() and typed(dictating) == []
+
+
+def test_other_ways_to_end_a_dictation(dictating):
+    label, toggle = dictating.desktop.menu[3][:2]
+    assert label() == "Turn dictation off"
+    toggle()
+    assert not dictating.ears.dictating and label() == "Turn dictation on"
+    toggle()
+    dictating.ui.stop_dictating()  # the button in the sign
+    assert not dictating.ears.dictating
+    toggle()
+    dictating.desktop.hotkeys[dictating.settings.stop_hotkey]()
+    assert not dictating.ears.dictating
+    toggle()
+    dictating.ears.hear("Stop listening.")
+    assert not dictating.ears.dictating and not dictating.ears.always
+    toggle()  # it needs no hands-free
+    assert dictating.ears.dictating and not dictating.ears.always
+
+
+def test_the_last_sentence_counts_but_not_after_stop(dictating, monkeypatch):
+    done, gate = [], threading.Event()
+    monkeypatch.setattr(dictating.router, "dictate", lambda text: (done.append(text), gate.wait(5)))
+    dictating.ears.hear("One.", sure=False)
+    dictating.ears.hear("Two.", sure=False)
+    dictating.ears.hear("Stop dictation.")
+    gate.set()
+    wait_for(lambda: done == ["One.", "Two."])
+    gate.clear()
+    dictating.submit("dictation on")
+    dictating.ears.hear("Three.", sure=False)
+    wait_for(lambda: done[-1] == "Three.")
+    dictating.ears.hear("Four.", sure=False)
+    dictating.ears.hear("Stop.", sure=False)
+    gate.set()
+    wait_for(dictating._work.empty)
+    time.sleep(0.05)
+    assert done == ["One.", "Two.", "Three."]
+
+
+def test_a_dictation_leaves_out_the_voice_of_the_app_and_waits_for_no_command(dictating):
+    dictating.desktop.voice_until = float("inf")
+    dictating.ears.hear("Delete it? Yes or no?", sure=False)
+    dictating.desktop.voice_until = 0.0
+    dictating._busy.set()
+    dictating.ears.hear("Hello.", sure=False)
+    assert dictating._work.empty() and typed(dictating) == [] and "was not typed" in dictating.ui.notes[-1]
+    dictating.ui._ui.question = "Delete it?"
+    dictating.ears.hear("No.", sure=False)
+    assert not dictating.ui.question and dictating.ears.dictating
+
+
+def test_a_dictation_is_off_after_a_restart_and_needs_a_microphone(make, free):
+    free.submit("dictation on")
+    assert not hasattr(config.load(free.settings.data_dir), "dictation")
+    app = make()
+    app.start()
+    app.submit("dictation on")
+    assert "Voice commands are off" in app.ui.notes[-1]
+
+
+def test_a_dictation_needs_a_text_field(dictating):
+    dictating.desktop.screen = [element("button", "Like", focused=True)]
+    dictating.ears.hear("Hello.", sure=False)
+    wait_for(lambda: "no text field" in dictating.ui.notes[-1])
+    assert typed(dictating) == []
 
 
 def test_a_recording_can_be_stopped_by_voice(free):

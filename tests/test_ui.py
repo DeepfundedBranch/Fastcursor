@@ -445,6 +445,18 @@ def test_the_recording_sign(run):
     run(body)
 
 
+def test_the_dictating_sign(run):
+    def body(rig):
+        stops = []
+        rig.ui.set_dictating(True, lambda: stops.append(1))
+        assert rig.texts(rig.ui._dictating) == ["● Dictating", "Stop"]
+        rig.click(rig.ui._dictating, "Stop")
+        rig.ui.set_dictating(False)
+        assert stops == [1] and not rig.texts(rig.ui._dictating)
+
+    run(body)
+
+
 def test_the_listening_sign(run):
     def body(rig):
         rig.ui.set_listening(True)

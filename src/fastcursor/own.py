@@ -16,10 +16,13 @@ _SWITCHES = {
     "read aloud|reading aloud|reading": "read_aloud",
     "visible mouse|visible mouse pointer": "visible_mouse",
     "screenshots|pictures|always look": "always_look",
+    "dictation|dictation mode|dictating": "dictation",
 }
 _PHRASES = {
     "start listening|keep listening": ("hands_free", True),
     "stop listening|microphone off|turn off the microphone|turn the microphone off": ("hands_free", False),
+    "start dictation|start dictating": ("dictation", True),
+    "stop dictation|stop dictating|end dictation|stop the dictation": ("dictation", False),
     "read answers aloud|read everything aloud|read aloud|talk to me": ("read_aloud", "on"),
     "stop reading aloud|stop reading|stop talking to me": ("read_aloud", "off"),
     "show the mouse|show the mouse pointer": ("visible_mouse", True),
@@ -33,7 +36,7 @@ _SWITCH = re.compile(r"(?:turn |switch )?(?:(on|off) (.+)|(.+) (on|off))")
 
 
 class Change(NamedTuple):
-    name: str  # of the setting
+    name: str  # of the setting, or "dictation", which is no setting in the file: it is off after every start
     value: bool | int | str
     message: str
 
@@ -70,6 +73,10 @@ def _message(name: str, value: bool | str, settings: Settings) -> str:
         if value:
             return f'Hands-free is on. Say "{first_wake_word(settings)}" and then a command.'
         return f"Hands-free is off. Hold {settings.voice_hotkey} to speak, or turn it on again in the tray menu."
+    if name == "dictation":
+        if value:
+            return 'Dictation is on. Click into a text field and speak. Say "stop dictation" to end it.'
+        return "Dictation is off."
     if name == "read_aloud":
         return "Questions, answers and errors are read aloud." if value == "on" else "Nothing is read aloud."
     if name == "always_look":
@@ -93,5 +100,6 @@ def help_text(settings: Settings, voice: bool) -> str:
 "click save", "type hello", "press enter", "scroll down"
 "show numbers", then "5" clicks number 5. "hide numbers" ends it
 "stop", "pause", "continue", "undo", "zoom in"
+"dictation on" types all that you say, "stop dictation" ends it
 "read aloud on", "bigger text", "hands free off"
 Everything else goes to Claude: "what does this page say?\""""

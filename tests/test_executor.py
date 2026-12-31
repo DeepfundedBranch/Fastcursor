@@ -147,6 +147,25 @@ def test_nothing_happens_next_to_a_protected_game(make):
     assert rig.actions == []
 
 
+def test_a_dictation_has_the_same_guards_but_no_pause_by_the_mouse(make, monkeypatch):
+    rig = make(screen=[element("edit", "Text", focused=True)])
+    monkeypatch.setattr(rig.desktop, "user_moved_pointer", lambda threshold: True)
+    rig.executor.dictate("Dear Sam, new line. Bye.")
+    assert len(rig.actions) == 3 and not rig.control.paused
+    assert {source for source, _ in rig.log.entries} == {"dictation"}
+    rig.desktop.processes.add("cs2.exe")
+    with pytest.raises(ProtectedApp):
+        rig.executor.dictate("Hello.")
+    rig.desktop.processes.clear()
+    rig.desktop.screen = [element("edit", "Password", focused=True, password=True)]
+    with pytest.raises(Blocked, match="password"):
+        rig.executor.dictate("Hello.")
+    rig.desktop.screen = []
+    with pytest.raises(ActionFailed, match="no text field"):
+        rig.executor.dictate("Hello.")
+    assert len(rig.actions) == 3
+
+
 def test_anti_cheat_software_may_run_but_its_windows_are_left_alone(make):
     rig = make(screen=[element("button", "OK")])
     rig.desktop.processes |= {"vgc.exe", "vgtray.exe", "faceitservice.exe", "beservice.exe", "riotclientservices.exe"}

@@ -72,6 +72,19 @@ class Router:
                 self.save_last()
         return result
 
+    def dictate(self, text: str) -> None:
+        """Type it into the focused field. The panel stays away, because this comes with every sentence."""
+        self.control.begin()
+        try:
+            self.desktop.begin_command()
+            self.executor.dictate(text)
+        except Stopped:
+            pass
+        except FastcursorError as e:
+            self.ui.notify(str(e), error=True)
+        finally:
+            self.desktop.end_command()
+
     def save_last(self) -> bool:
         """Show the form for the last command that Claude carried out. False when there is none."""
         last, self._last = self._last, None

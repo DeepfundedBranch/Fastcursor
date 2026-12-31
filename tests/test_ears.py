@@ -69,6 +69,12 @@ def test_the_start_of_a_cut_text_is_no_start_of_a_sentence():
     assert wake.after("is slow. Computer, stop", cut=True) == "stop"
 
 
+def test_what_was_said_before_the_wake_word():
+    wake = WakeWord("computer")
+    assert wake.split("See you soon. Hey, Computer, stop.") == ("See you soon.", "stop.")
+    assert wake.split("Computer, stop.") == ("", "stop.") and wake.split("My computer is slow.") is None
+
+
 def test_our_own_voice_never_says_the_wake_word():
     wake = WakeWord("computer, hey claude")
     said = wake.without("Computer, yes. Hey, Claude! The computers of COMPUTER science.")
@@ -205,6 +211,25 @@ def test_a_film_costs_little_and_is_forgotten(rig):
     assert rig.commands == [("open Notepad.", True)] and rig.signs == [True, False]
     rig.hear(*[say("film", "talk")] * 10, say("stop"), silence(1))
     assert len(rig.commands) == 1  # the end of a long talk is no "stop"
+
+
+def test_a_dictation_gets_every_sentence_whole(rig):
+    rig.ears.dictating = True
+    start(rig).hear(silence(1), *[say("film", "talk")] * 8, silence(1))  # 6 s without a pause
+    assert rig.commands == [(" ".join(["film talk"] * 8), False)] and rig.checks == 1
+    rig.commands.clear()
+    rig.hear(say("film", "Then.", "Computer,", "open", "Notepad."), silence(1))
+    assert rig.commands == [("film Then.", False), ("open Notepad.", True)]
+    rig.commands.clear()
+    rig.hear(say("Computer."), silence(1), say("open", "Notepad."), silence(1))
+    assert rig.commands == [("open Notepad.", True)]
+
+
+def test_a_dictation_opens_and_closes_the_microphone(rig):
+    rig.ears.dictating = True
+    wait_for(lambda: rig.ears.open)
+    rig.ears.dictating = False
+    wait_for(lambda: not rig.ears.open)
 
 
 def test_noise_is_nothing(rig):
