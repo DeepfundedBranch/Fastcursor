@@ -20,6 +20,8 @@ def settings(tmp_path):
         ("Read answers aloud", "read_aloud", "on"),
         ("turn off reading aloud", "read_aloud", "off"),
         ("visible mouse on", "visible_mouse", True),
+        ("screenshots off", "always_look", False),
+        ("turn on screenshots", "always_look", True),
         ("Bigger text.", "text_size", 125),
         ("normal text", "text_size", 0),
     ],

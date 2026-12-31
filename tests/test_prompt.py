@@ -134,9 +134,21 @@ def test_anything_else_is_an_error(reply):
 
 
 def test_only_five_actions_and_no_done_after_a_cut():
-    decision = parse("key a\n" * 7 + "done", SCREEN)
+    decision = parse("click 1\n" * 7 + "done", SCREEN)
     assert (len(decision.actions), decision.end, decision.cut) == (5, "", True)
-    assert parse("key a\n" * 5 + "done ok", SCREEN).end == "done"
+    assert parse("click 1\n" * 5 + "done ok", SCREEN).end == "done"
+
+
+def test_only_three_keys_are_predicted():
+    for line in ("key a", "type - hi", "scroll down 3", "click at 5 5"):
+        decision = parse(f"{line}\n" * 4 + "done", [], PICTURE)
+        assert (len(decision.actions), decision.end, decision.cut) == (3, "", True)
+    decision = parse("key ctrl+l\ntype - cats\nkey enter\ndone ok", SCREEN)
+    assert (len(decision.actions), decision.end, decision.cut) == (3, "done", False)
+    decision = parse("open Paint\nkey ctrl+n\ntype - cats\nkey enter\ndone", SCREEN)  # the app itself checks open
+    assert (len(decision.actions), decision.end, decision.cut) == (4, "done", False)
+    decision = parse("type 2 a\nkey tab\nclick 1\nkey tab\nkey enter\ndone ok", SCREEN)  # two have a number
+    assert (len(decision.actions), decision.end, decision.cut) == (5, "done", False)
 
 
 @pytest.mark.parametrize("move", ["open Discord", "goto youtube.com", "switch Mail"])
@@ -183,7 +195,6 @@ def test_bad_points(line):
 def test_a_point_needs_a_screenshot():
     with pytest.raises(BadReply, match="need a screenshot"):
         parse("click at 45 30", SCREEN)
-    assert "click at" not in prompt.SYSTEM
 
 
 def test_several_clicks_and_strokes_on_one_picture():
@@ -193,9 +204,10 @@ def test_several_clicks_and_strokes_on_one_picture():
     assert (decision.end, decision.cut, decision.pointed) == ("look", False, True)
     assert [a.blind for a in decision.actions] == [False, True, True, False, True, True, True]
     decision = parse("draw 1 1, 2 2\n" * 25, [], PICTURE)
-    assert (len(decision.actions), decision.cut) == (prompt.MAX_PICTURE_ACTIONS, True)
-    decision = parse("key g\n" * 9 + "click at 5 5", [], PICTURE)
+    assert (len(decision.actions), decision.cut) == (prompt.MAX_DRAW_ACTIONS, True)
+    decision = parse("key g\n" * 9 + "1. draw 5 5, 6 6", [], PICTURE)
     assert (len(decision.actions), decision.pointed) == (10, True)
+    assert len(parse("click at 5 5\n" * 9, [], PICTURE).actions) == prompt.MAX_PREDICTED
 
 
 def test_what_does_not_count_after_a_point():
@@ -272,7 +284,7 @@ def test_bad_marks(line):
 def test_a_mark_has_a_short_text_and_is_no_action():
     [action] = parse("note " + "word " * 100, SCREEN).actions
     assert len(action.mark.text) == prompt.MAX_NOTE and action.mark.text.endswith("…")
-    decision = parse("circle 1\n" * 5 + "key a\n" * 5 + "done", SCREEN)
+    decision = parse("circle 1\n" * 5 + "click 1\n" * 5 + "done", SCREEN)
     assert (len(decision.actions), decision.end) == (10, "done")
     assert parse("circle 1\n" * 30, SCREEN).cut
     assert parse("open Mail\ncircle 1\ndone", SCREEN).cut  # an old number
@@ -357,7 +369,7 @@ def test_pick_drops_nameless_decoration_only():
 
 
 def test_system_prompt_is_short_and_shows_the_escapes_as_written():
-    assert len(prompt.SYSTEM) < 2000
+    assert len(prompt.SYSTEM) < 3300  # about 800 tokens, sent once for each command
     assert r"write \n for Enter and \\ for a backslash" in prompt.SYSTEM
 
 

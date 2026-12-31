@@ -1,3 +1,4 @@
+import io
 import json
 import re
 import threading
@@ -7,8 +8,10 @@ from dataclasses import replace
 
 import pytest
 from fakes import FakeBackend, FakeBrowser, FakeDesktop, FakeUI, element
+from PIL import Image
 
-from fastcursor.claude.agent import MAX_CALLS, MAX_DRAW_CALLS, MAX_WINDOW_CHANGES, ClaudeAgent
+from fastcursor.claude import prompt
+from fastcursor.claude.agent import MAX_CALLS, MAX_DRAW_CALLS, MAX_WINDOW_CHANGES, ClaudeAgent, _alike
 from fastcursor.claude.prompt import PLAN_REQUEST
 from fastcursor.claude.usage import Usage
 from fastcursor.config import Settings
@@ -84,7 +87,7 @@ def element_for(n):
 
 
 class Kit:
-    def __init__(self, tmp_path, *replies, screen=None, errors=None, browser=False):
+    def __init__(self, tmp_path, *replies, screen=None, errors=None, browser=False, always_look=True):
         self.backend = FakeBackend(*replies)
         self.ui, self.control = FakeUI(), RunControl()
         self.desktop = FakeDesktop([element("button", "Save"), element("edit", "Name")] if screen is None else screen)
@@ -93,7 +96,10 @@ class Kit:
         self.executor = FakeExecutor(surface, self.control, errors)
         self.executor.front = self.desktop.foreground
         self.usage = Usage(tmp_path / "usage.json")
-        self.agent = ClaudeAgent(self.backend, self.executor, self.ui, self.usage, self.desktop, self.browser)
+        settings = Settings(tmp_path, always_look=always_look)
+        self.agent = ClaudeAgent(
+            self.backend, self.executor, self.ui, self.usage, self.desktop, self.browser, settings
+        )  # fmt: skip
 
     def use_real_executor(self, folder):
         log = StepLog(folder / "logs")
@@ -124,7 +130,7 @@ def test_one_call_can_finish_the_goal(kit):
     assert (result.ok, result.outcome, result.error) == (True, "done", "")
     assert k.executor.done == [("type", "Name", "report"), ("click", "Save", "")]
     assert [s.target.name for s in result.steps] == ["Name", "Save"]
-    assert k.tiers == ["haiku"] and k.backend.calls[0]["new"] and not k.backend.calls[0]["images"]
+    assert k.tiers == ["haiku"] and k.backend.calls[0]["new"] and len(k.backend.calls[0]["images"]) == 1
     assert "Goal: save the file" in k.prompts[0] and '1 button "Save"' in k.prompts[0]
     last = k.ui.statuses[-1]
     assert (last.state, last.message, last.model) == ("done", "Saved.", "fake-haiku")
@@ -143,7 +149,7 @@ def test_status_shows_waiting_then_each_step(kit):
     k.run()
     seen = [(s.state, s.step, s.step_number) for s in k.ui.statuses]
     assert seen == [
-        ("waiting", "", 0),
+        ("waiting", "Claude looks at a picture of the window", 0),
         ("running", "", 0),
         ("running", 'Click button "Save"', 1),
         ("running", "Press enter", 2),
@@ -199,8 +205,39 @@ def test_answer_without_actions_needs_a_message(kit):
     assert k.run().ok and k.tiers == ["haiku", "haiku", "sonnet"]
 
 
+def test_claude_sees_the_window_with_every_question(kit):
+    k = kit("click 1", "click 2", "look screen", "done ok")
+    pictures = iter([b"0", b"1", b"2"])
+    k.desktop.screenshot = lambda side: next(pictures)
+    assert k.run().ok
+    assert [c["images"] for c in k.backend.calls] == [[b"0"], [b"1"], [b"2"], k.desktop.screen_pictures()]
+    assert [prompt.SCREENSHOT in p for p in k.prompts] == [True, True, True, False]
+
+
+def test_look_waits_for_a_program_that_is_still_busy(kit):
+    pictures = iter([b"old", b"old", b"old", b"new"])
+    k = kit("look", "done ok")
+    k.desktop.screenshot = lambda side, seen=[]: seen.append(next(pictures, b"new")) or seen[-1]
+    assert k.run().ok
+    assert [c["images"] for c in k.backend.calls] == [[b"old"], [b"new"]]
+
+
+def test_a_blinking_cursor_is_no_change():
+    def picture(*boxes):
+        image, out = Image.new("RGB", (1568, 882), "white"), io.BytesIO()
+        for box in boxes:
+            image.paste("black", box)
+        image.save(out, "JPEG", quality=75)
+        return [out.getvalue()]
+
+    empty, cursor, text = picture(), picture((300, 200, 302, 218)), picture((300, 200, 420, 218))
+    assert _alike(empty, cursor, exact=False) and not _alike(empty, cursor, exact=True)
+    assert not _alike(empty, text, exact=False) and _alike([], text, exact=False)
+    assert not _alike([b"1"], [b"2"], exact=False) and not _alike(empty, empty * 2, exact=False)
+
+
 def test_look_sends_one_screenshot(kit):
-    k = kit("look", "click 1", "done ok")
+    k = kit("look", "click 1", "done ok", always_look=False)
     assert k.run().ok
     assert [bool(c["images"]) for c in k.backend.calls] == [False, True, False]
 
@@ -218,7 +255,7 @@ def test_a_point_is_offered_and_allowed_only_with_a_screenshot(kit, tmp_path):
     k.backend.replies = iter(["look screen", "click at 50 50", "click at 50 50", "done Drawn."])
     result = k.run()
     assert result.ok and k.tiers == ["haiku"] * 4
-    assert ["click at X Y" in p for p in k.prompts] == [True, False, True, True]
+    assert [prompt.SCREENSHOT in p for p in k.prompts] == [True, False, True, True]
     assert [len(c["images"]) for c in k.backend.calls] == [1, 2, 1, 1]
     assert "need a screenshot" in k.prompts[2]
     assert k.desktop.log == [("click_point", (0.5, 0.5), "left", 1)]
@@ -248,18 +285,18 @@ def test_a_point_over_send_asks_first(kit, tmp_path, browser, yes):
 
 
 def test_a_picture_of_every_monitor(kit):
-    k = kit("look screen", "switch Mail", "done ok")
+    k = kit("look screen", "switch Mail", "done ok", always_look=False)
     assert k.run().ok
     first, second, _ = k.backend.calls
     assert first["images"] == [] and second["images"] == k.desktop.screen_pictures()
-    assert "every monitor" in second["prompt"] and "click at X Y" not in second["prompt"]
+    assert "every monitor" in second["prompt"] and prompt.SCREENSHOT not in second["prompt"]
     steps = [s.step for s in k.ui.statuses if s.state == "waiting"]
     assert steps == ["", "Claude looks at a picture of the whole screen", ""]
 
 
 def test_a_failure_and_the_plan_come_with_a_picture(kit):
     k = kit("click 1", "click 2", "click 1", "click 2", "1. Try the menu", "click 1\ndone",
-            errors={n: ActionFailed("covered") for n in range(1, 5)})  # fmt: skip
+            errors={n: ActionFailed("covered") for n in range(1, 5)}, always_look=False)  # fmt: skip
     assert k.run().ok
     assert k.tiers == ["haiku", "haiku", "sonnet", "sonnet", "opus", "sonnet"]
     assert [bool(c["images"]) for c in k.backend.calls] == [False, True, True, True, True, True]
@@ -267,7 +304,7 @@ def test_a_failure_and_the_plan_come_with_a_picture(kit):
 
 
 def test_larger_models_get_a_sharper_picture(kit):
-    k = kit("look", "fail a", "fail b", "fail c", "1. Save", "done ok")
+    k = kit("look", "fail a", "fail b", "fail c", "1. Save", "done ok", always_look=False)
     sizes = []
     k.desktop.screenshot = lambda side: sizes.append(side) or b"%d" % len(sizes)
     k.run()
@@ -355,7 +392,8 @@ def test_a_mark_that_cannot_be_shown(kit):
     assert k.run().ok and "Save is gone." in k.prompts[1] and k.backend.calls[1]["images"]
 
 
-def test_same_screen_and_same_reply_is_a_failure(kit):
+def test_same_screen_and_same_reply_is_a_failure(kit, monkeypatch):
+    monkeypatch.setattr("fastcursor.claude.agent.LOADING_LIMIT_S", 0.1)
     k = kit("look", "look", "look", "click 1\ndone")
     assert k.run().ok
     assert k.tiers == ["haiku", "haiku", "haiku", "sonnet"]
@@ -635,7 +673,7 @@ def test_the_goal_arrives_as_it_was_written(kit):
     goal = 'replace  the text with <div class="a">'
     k = kit("done ok")
     k.run(goal)
-    assert k.prompts[0].startswith(f"Goal: {goal}\n<screen>\n")
+    assert k.prompts[0].startswith(f"Goal: {goal}\n{prompt.SCREENSHOT}\n<screen>\n")
 
 
 # Websites
@@ -705,7 +743,7 @@ def test_every_call_is_logged_with_its_time_and_without_text(kit, tmp_path):
     [file] = (tmp_path / "logs").glob("*.jsonl")
     lines = [json.loads(line) for line in file.read_text(encoding="utf-8").splitlines()]
     assert [(x["event"], x["model"], x["ok"], x["image"]) for x in lines] == [
-        ("claude", "fake-haiku", True, False),
+        ("claude", "fake-haiku", True, True),
         ("claude", "fake-haiku", True, True),
     ]
     assert all(x["ms"] >= 0 for x in lines) and "secret" not in str(lines)

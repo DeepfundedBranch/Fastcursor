@@ -65,6 +65,18 @@ def test_the_old_voice_key_is_replaced_once(tmp_path):
     assert config.load(tmp_path).voice_hotkey == "f9"  # the user wants it
 
 
+def test_the_old_wake_word_is_replaced_once(tmp_path):
+    path = tmp_path / config.SETTINGS_FILE
+    path.write_text("quiet_ms = 60\n\n" + config._OLD_WAKE, "utf-8")
+    assert config.load(tmp_path).wake_word == "Hey Jarvis, Jarvis"
+    new = path.read_text("utf-8")
+    assert "quiet_ms = 60" in new and '"computer' not in new and new.count("wake_word =") == 1
+    path.write_text(new.replace('"Hey Jarvis, Jarvis"', '"computer"'), "utf-8")
+    assert config.load(tmp_path).wake_word == "computer"  # the user wants it
+    path.write_text(config._OLD_WAKE.replace('= "computer"', '= "friday"'), "utf-8")
+    assert config.load(tmp_path).wake_word == "friday"
+
+
 def test_an_old_file_gets_the_new_settings_once(tmp_path):
     path = tmp_path / config.SETTINGS_FILE
     path.write_text("# mine\nquiet_ms = 70  # slow PC\nhands_free = false\n", "utf-8")

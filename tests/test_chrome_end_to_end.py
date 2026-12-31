@@ -151,7 +151,7 @@ class World:
         self.store, self.stats = RouteStore(settings.routes_dir), RouteStats(settings.stats_file)
         self.store.load()
         self.executor = Executor(self.desktop, chrome, self.ui, self.control, settings, self.log)
-        agent = ClaudeAgent(self.backend, self.executor, self.ui, self.usage, self.desktop, chrome)
+        agent = ClaudeAgent(self.backend, self.executor, self.ui, self.usage, self.desktop, chrome, settings)
         self.router = Router(self.desktop, chrome, self.store, self.stats, self.executor, agent, self.ui, self.control)
 
     def claude_says(self, *replies: str | Exception) -> None:

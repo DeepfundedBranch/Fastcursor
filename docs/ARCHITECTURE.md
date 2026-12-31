@@ -52,7 +52,7 @@ no key -> Ears (wake word) -> Voice -> Router, or the answer to a question
 | `numbers.py` | `Numbers(desktop, executor, ui)`: `show()`, `step(command)`, `clear()`, `again()`, `hide()`; `number(text)`, `place(text)` |
 | `own.py` | commands about the app: `HELP`, `SAVE`, `change(command, settings, size) -> Change \| None`, `help_text(settings, voice)` |
 | `chrome/` | `Chrome(profile_dir, chrome_path)` implements `Browser` |
-| `claude/agent.py` | `ClaudeAgent(backend, executor, ui, usage, desktop, browser, log)`: `run(goal, status, done_steps) -> RunResult` |
+| `claude/agent.py` | `ClaudeAgent(backend, executor, ui, usage, desktop, browser, settings, log)`: `run(goal, status, done_steps) -> RunResult` |
 | `claude/sdk_backend.py` | `SdkBackend(settings, usage)` implements `Backend` |
 | `claude/usage.py` | `Usage(file)`: `calls_today`, `add(tier)`, `limit_until`, `set_limit(until)` |
 | `ui/tk_ui.py` | `TkUI(control, on_command, suggest)` implements `UI`; `show_box(on_close)`, `hide_box()`, `answer(words, sure, since) -> bool`, `set_voice(box, wake)`, `set_text_size(percent)`, `set_recording(on, on_stop)`, `set_listening(on)`, `call(fn)`, `mainloop()`, `close()` |

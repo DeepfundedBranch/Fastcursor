@@ -35,7 +35,26 @@ LOUDER, QUIETEST = 2.8, 0.002  # speech is this many times louder than the room,
 
 log = logging.getLogger(__name__)
 
-FILLERS = {"hey", "hi", "hello", "ok", "okay", "so", "and", "oh", "uh", "um", "well", "please", "now"}
+# How the speech model writes names that are no English words, or that sound different with an accent.
+SOUNDS = {"jarvis": "(?:(?:dj|j|ch|sh|g|y)[aeiou]+r[vw][aeiu]+[sz]+e?|jav[aeiu]+s+)"}
+FILLERS = {
+    "hey",
+    "hay",
+    "hej",
+    "ey",
+    "hi",
+    "hello",
+    "ok",
+    "okay",
+    "so",
+    "and",
+    "oh",
+    "uh",
+    "um",
+    "well",
+    "please",
+    "now",
+}
 _WORD = re.compile(r"[\w'-]+")
 
 
@@ -43,7 +62,8 @@ class WakeWord:
     """One or more phrases, separated by commas."""
 
     def __init__(self, phrases: str):
-        self._phrases = [words for p in phrases.casefold().split(",") if (words := _WORD.findall(p))]
+        phrases = [words for p in phrases.casefold().split(",") if (words := _WORD.findall(p))]
+        self._phrases = [[SOUNDS.get(w, re.escape(w)) for w in p] for p in sorted(phrases, key=len, reverse=True)]
 
     def after(self, heard: str, cut: bool = False) -> str | None:
         """What was said after the wake word: "Hey computer, open Paint." -> "open Paint.". None without the wake word.
@@ -59,7 +79,7 @@ class WakeWord:
             if not re.search(r"[.!?]", begins):
                 continue
             while i < len(words):
-                if end := next((i + len(p) for p in self._phrases if plain[i : i + len(p)] == p), 0):
+                if end := next((i + len(p) for p in self._phrases if _fits(p, plain[i:])), 0):
                     found = heard[words[end - 1].end() :].lstrip(" ,.:;!?-")
                 if end or plain[i] not in FILLERS:
                     break
@@ -69,8 +89,12 @@ class WakeWord:
     def without(self, text: str) -> str:
         """For the app's own voice: the microphone hears it too."""
         for phrase in self._phrases:
-            text = re.sub(rf"\b{r'\W+'.join(map(re.escape, phrase))}\b", " ", text, flags=re.IGNORECASE)
+            text = re.sub(rf"\b{r'\W+'.join(phrase)}\b", " ", text, flags=re.IGNORECASE)
         return text
+
+
+def _fits(phrase: list[str], words: list[str]) -> bool:
+    return len(words) >= len(phrase) and all(map(re.fullmatch, phrase, words))
 
 
 class Room:

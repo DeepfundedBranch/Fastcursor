@@ -84,7 +84,7 @@ class App:
         if backend:
             from .claude.agent import ClaudeAgent
 
-            agent = ClaudeAgent(backend, self.executor, self.ui, usage, desktop, browser, self.log)
+            agent = ClaudeAgent(backend, self.executor, self.ui, usage, desktop, browser, settings, self.log)
         self.router = Router(desktop, browser, self.store, self.stats, self.executor, agent, self.ui, self.control)
         self.guard = GameGuard(desktop, settings.games, self._game_found, self.stop_recording)
         self._work: queue.SimpleQueue[tuple[str, bool] | None] = queue.SimpleQueue()

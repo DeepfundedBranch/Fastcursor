@@ -2,7 +2,7 @@
 
 Controls the mouse and keyboard of one Windows 11 PC from spoken or typed commands, as fast as possible. For personal use.
 
-Say "computer, open notepad", hold a key and speak, or type into the command box that a hotkey opens. Speech becomes text
+Say "Hey Jarvis, open notepad", hold a key and speak, or type into the command box that a hotkey opens. Speech becomes text
 on the PC itself. It can be used without hands: questions are answered by voice, and "show numbers" makes everything
 clickable by its number. For each command, fastcursor tries in this order:
 

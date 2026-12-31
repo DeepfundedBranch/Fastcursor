@@ -45,7 +45,7 @@ D:\fastcursor\venv\Scripts\fastcursor.exe doctor
 
 1. Start **fastcursor** from the Start menu. It has no window, only a tray icon. If it cannot start, a message tells you
    why. The first start reads from the hard disk and takes longer. After that everything stays in RAM.
-2. Say **"computer, open notepad"**. No key is needed. The microphone is on from now on, see "Without hands" below.
+2. Say **"Hey Jarvis, open notepad"**. No key is needed. The microphone is on from now on, see "Without hands" below.
 3. Tap **Ctrl+Shift+Space** briefly. The command box opens. Type `open notepad` and press Enter, or just speak.
 4. Type or say `open chrome`. This opens the **dedicated Chrome profile**. Log in to the websites you want to use there.
 5. Measure your PC. Leave this Chrome open on a website that you often use, then run
@@ -57,18 +57,19 @@ D:\fastcursor\venv\Scripts\fastcursor.exe doctor
 
 | You want to | Do this |
 |---|---|
-| Speak a command | Say `computer` and the command. Or hold Ctrl+Shift+Space, speak, release |
-| Type a command | Tap Ctrl+Shift+Space (shorter than 0.3 seconds). You can also speak now, without `computer` |
-| Control a running command | `computer, pause`, `computer, continue`, and `stop` also without `computer` |
-| Answer a question | `computer, yes` or `no`. In a list: `computer, two` or `cancel` |
+| Speak a command | Say `Hey Jarvis` and the command. Or hold Ctrl+Shift+Space, speak, release |
+| Type a command | Tap Ctrl+Shift+Space (shorter than 0.3 seconds). You can also speak now, without `Hey Jarvis` |
+| Control a running command | `Hey Jarvis, pause`, `Hey Jarvis, continue`, and `stop` also without `Hey Jarvis` |
+| Answer a question | `Hey Jarvis, yes` or `no`. In a list: `Hey Jarvis, two` or `cancel` |
 | Click without a mouse | `show numbers`, then for example `5`, `double click 5` or `right click 5`. `hide numbers` ends it |
 | Get help | `help` or `what can I say` |
 | Hear the answers | `read aloud on`, `read aloud off` |
 | Larger text | `bigger text`, `smaller text`, `normal text`. In programs: `zoom in`, `zoom out`, `magnifier` |
-| End the open microphone | `computer, stop listening`, or the tray menu. `hands free on` or the tray menu starts it again |
+| End the open microphone | `Hey Jarvis, stop listening`, or the tray menu. `hands free on` or the tray menu starts it again |
 | Drag with the mouse | `drag report to archive`, `drag volume to 70%` or `drag map left 200` (pixels) |
 | Let Claude draw | `draw a house with a tree in paint`. Answer the question with Yes once |
 | Let Claude show you something | `show me where to change the brush size`, `circle the export button` |
+| Send pictures to Claude only when needed | `screenshots off`, `screenshots on` |
 | See the mouse work | `visible mouse on`, `visible mouse off` |
 | Stop at once | Ctrl+Alt+End, or Stop in the panel |
 | Pause | Move the mouse, or Pause in the panel. Continue with Resume |
@@ -84,19 +85,19 @@ built-in command and no route fits.
 
 ### Without hands
 
-- **The microphone is always on.** fastcursor listens for the word "computer" at the start of a sentence. Everything else
+- **The microphone is always on.** fastcursor listens for the words "Hey Jarvis" at the start of a sentence. Everything else
   that it hears is forgotten at once, and nothing of it leaves your PC. Windows shows a microphone sign near the clock.
-  To turn it off for good, say `computer, stop listening` or use the tray menu. Holding the keys still works then.
-- **How to speak:** say "computer", go on without waiting, and stop. A pause of 0.8 seconds ends the command. You can also
-  say "computer", wait for the blue sign "Listening", and then speak within 8 seconds.
+  To turn it off for good, say `Hey Jarvis, stop listening` or use the tray menu. Holding the keys still works then.
+- **How to speak:** say "Hey Jarvis", go on without waiting, and stop. A pause of 0.8 seconds ends the command. You can also
+  say "Hey Jarvis", wait for the blue sign "Listening", and then speak within 8 seconds.
 - **You speak slowly or with pauses:** set `speech_pause = 1.5` in `settings.toml`, or up to 5.
-- **"computer" does not suit you:** change `wake_word`, for example to `"hey claude"`. Several are possible, with commas.
-- **A film or another person** near the microphone can also say "computer". `stop` always helps, and risky actions still
-  ask. "Yes" without "computer" confirms nothing. But a voice that says "computer, yes" at the right moment does, because
+- **"Hey Jarvis" does not suit you:** change `wake_word`, for example to `"computer"`. "Jarvis" alone also counts. Several are possible, with commas.
+- **A film or another person** near the microphone can also say "Hey Jarvis". `stop` always helps, and risky actions still
+  ask. "Yes" without "Hey Jarvis" confirms nothing. But a voice that says "Hey Jarvis, yes" at the right moment does, because
   fastcursor cannot tell voices apart. A headset or a rare wake word makes this less likely.
 - **Bluetooth headsets** sound worse while their microphone is on, because Windows switches them to telephone quality. Use
   another microphone, or turn hands-free off.
-- **Commands from Claude** can be kept with `computer, save this command`. Then they work without Claude.
+- **Commands from Claude** can be kept with `Hey Jarvis, save this command`. Then they work without Claude.
 - While a game fills the screen, nothing is recognised.
 - **Long texts:** fastcursor types one spoken sentence at a time and has no commands for corrections. For dictation, the
   Voice Access of Windows 11 is better (Settings, Accessibility, Speech). Use only one of the two at a time, because both
@@ -120,9 +121,14 @@ moves to each target and clicks there, which takes 0.1 to 0.2 seconds longer. Dr
 elements must be visible in the same window. If you move the mouse or press Stop in the middle, the pointer goes back to
 the start before it lets go, so nothing is dropped in a wrong place.
 
-**Pictures.** Claude normally gets a list of buttons and fields, not a picture. When the list is not enough, fastcursor sends
-a picture of the window in front, or of all monitors when Claude asks for that. The panel shows it. Everything that is
-visible then goes to Anthropic, so close or cover private things before such a command. Pictures use more of your plan.
+**Pictures.** With every question, Claude gets a list of buttons and fields and a picture of the window in front. It gets a
+picture of all monitors only when it asks for that. The panel shows it. **Everything that this window shows goes to
+Anthropic**, so do not give a command for Claude while a private document or your bank is in front. Built-in commands and
+saved routes send nothing. Pictures use more of your plan: each one is up to about 1,800 tokens. To send them only when
+they are needed, say `Hey Jarvis, screenshots off`. `screenshots on` brings them back.
+
+**Steps in advance.** Claude can send up to 5 steps at once, but at most 3 of them may be keys, text without a named field,
+scrolling or points on the picture. Nothing can check those in advance. Then it looks at the screen again.
 
 **Drawing.** Simple shapes work. Claude needs one call for each group of strokes and looks at the result in between, so a
 drawing takes from some seconds to minutes. Fine details and real modelling, for example in Blender, are not realistic
@@ -164,7 +170,7 @@ Run `fastcursor doctor` first (see 2). It changes nothing.
 | "This window runs with administrator rights" | fastcursor does not act in such a window. This is intended |
 | Holding Ctrl+Shift+Space only opens the command box | `doctor` tells whether the speech model and a microphone are there |
 | "The microphone gave no sound" | Windows Settings, Privacy & security, Microphone: allow desktop apps. Then System, Sound: choose the input |
-| "computer" is not heard | Speak it as the first word. `doctor` shows which microphone is used. Try `hey computer`, or another `wake_word` |
+| "Hey Jarvis" is not heard | Speak it first in the sentence. `doctor` shows which microphone is used. Or take another `wake_word` |
 | Commands end too early | Set `speech_pause` to `1.5` or `2` in `settings.toml` |
 | You want another key for speaking | Change `voice_hotkey` in `settings.toml`, for example to `f9`, or to `""` for no voice |
 | Claude is not called | `doctor` checks the login, paid credentials and the plan limit |

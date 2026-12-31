@@ -440,7 +440,7 @@ def free(make):
     """An app that listens all the time."""
     app = make(voice=FakeVoice(), apps=[AppEntry("Notepad", "notepad")])
     app.start()
-    assert app.ears.always and app.ui.wake == "computer"
+    assert app.ears.always and app.ui.wake == "Hey Jarvis"
     return app
 
 
@@ -548,8 +548,8 @@ def test_the_ears_close_with_the_app(free):
 
 def test_help(free):
     free.ears.hear("What can I say?")
-    assert '"show numbers"' in free.ui.notes[-1] and 'Say "computer" first' in free.ui.notes[-1]
-    assert free.desktop.said[-1] == free.ui.notes[-1].replace("computer", " ")
+    assert '"show numbers"' in free.ui.notes[-1] and 'Say "Hey Jarvis" first' in free.ui.notes[-1]
+    assert free.desktop.said[-1] == free.ui.notes[-1].replace("Hey Jarvis", " ")
 
 
 def test_settings_by_command(make):

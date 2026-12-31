@@ -94,6 +94,7 @@ def _bench_windows(desktop: Desktop) -> None:
         window = desktop.foreground()
         elements = f"{len(desktop.elements())} elements in {window.app if window else 'no window'}"
         _report("Windows: read a window", _measure(desktop.elements), elements)
+        _report("Windows: picture of a window", _measure(desktop.screenshot))
         _report("Windows: settle", _measure(lambda: _settle(desktop)), "nothing changes, 50 ms is the minimum")
     finally:
         if ours:
@@ -115,6 +116,7 @@ def _bench_chrome(settings: Settings) -> None:
         _report("Chrome: connect" if was_running else "Chrome: start", [ms])
         elements = f"{len(chrome.elements())} elements in the active tab"
         _report("Chrome: read a page", _measure(chrome.elements), elements)
+        _report("Chrome: picture of a page", _measure(chrome.screenshot))
         _report("Chrome: settle", _measure(lambda: _settle(chrome)), "nothing changes, 50 ms is the minimum")
     finally:
         chrome.close() if was_running else chrome.quit()
