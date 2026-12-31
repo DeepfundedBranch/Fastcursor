@@ -14,8 +14,9 @@ Written while building, without asking. Each one can be changed.
 - **Plan usage.** The help article "Use the Claude Agent SDK with your Claude plan" says that Agent SDK and
   `claude -p` usage with a plan login draws from the plan limits. An API key means API billing. So fastcursor refuses
   to call Claude when `ANTHROPIC_API_KEY` or another paid credential is set, and `doctor` checks this.
-- **Personal use.** Anthropic does not allow developers to offer claude.ai login in products for others. This app is
-  only for its owner with the owner's own login. Do not distribute it with this login method.
+- **Every user has their own login, and Claude is optional.** Anthropic does not permit developers to offer claude.ai login
+  in their apps. Its pages do not say how this applies to public code that each person runs with their own Claude Code
+  login. So the app contains no login and no key, never passes one on, and works without Claude. The README says this.
 - **Thinking cannot be turned off** on Haiku 5.5, Sonnet 5.6 or Opus 5.6 (Claude Code model documentation).
   fastcursor uses the lowest effort level instead.
 - **Claude gets no tools at all in the SDK.** It answers with a few short lines such as `click 12` (at most 5 actions, or
