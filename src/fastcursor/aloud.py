@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from .config import Settings
 from .ears import WakeWord
 from .interfaces import UI, Desktop, RouteForm
@@ -63,6 +65,11 @@ class Aloud:
         if on and self._always():  # a tone and no word, because the microphone hears it
             self._desktop.beep()
         self._ui.set_listening(on)
+
+    def set_dictating(self, on: bool, on_stop: Callable[[], object] | None = None) -> None:
+        if self._always():  # others see the sign, and could begin to speak at once
+            self.say("Dictation is on." if on else "Dictation is off.")
+        self._ui.set_dictating(on, on_stop)
 
     def mark(self, mark: Mark) -> None:
         self.say(mark.text)

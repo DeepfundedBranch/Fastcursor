@@ -492,6 +492,35 @@ def test_without_hands(tmp_path, play, picture):
 
 
 @pytest.mark.skipif(not installed(SPEECH_MODEL), reason="needs the speech model")
+def test_dictation(tmp_path, play, picture):
+    """Everything that is said goes into Notepad, until the user ends it. The button of a dialog gets nothing."""
+
+    def story(p: Player) -> None:
+        room.say("Hey Jarvis, open notepad")
+        assert p.end(60).outcome == "done"
+        p.notepad = winapi.GetForegroundWindow()
+        room.say("Hey Jarvis, dictation on")
+        wait_until(lambda: p.ui._dictating.visible, "the sign")
+        room.say("The weather is nice today.")
+        wait_until(lambda: "nice today" in p.text(), "the first sentence")
+        picture("dictating", ImageGrab.grab())
+        room.say("New line.")
+        room.say("We will open the window at seven. Hey Jarvis, stop dictation.")
+        wait_until(lambda: "open the window at" in p.text(), "the last sentence")
+        wait_until(lambda: not p.ui._dictating.visible, "no sign")
+        room.say("nobody should read this")
+        assert room.quiet.wait(20)
+        time.sleep(2)  # the model would be ready by then
+        text = p.text()
+        print("Dictated:", repr(text))
+        assert len(text.strip().splitlines()) == 2 and "nobody" not in text and "Jarvis" not in text
+        assert p.app.backend.calls == []
+
+    room = Room()
+    play(make_app(tmp_path, voice=Voice(Recognizer(SPEECH_MODEL), room)), story)
+
+
+@pytest.mark.skipif(not installed(SPEECH_MODEL), reason="needs the speech model")
 def test_a_spoken_command_opens_notepad(tmp_path, play):
     """The real key, the real model and the voice of Windows. Only the microphone is replaced."""
 

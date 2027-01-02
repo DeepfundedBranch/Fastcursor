@@ -70,6 +70,7 @@ D:\fastcursor\venv\Scripts\fastcursor.exe doctor
 | Hear the answers | `read aloud on`, `read aloud off` |
 | Larger text | `bigger text`, `smaller text`, `normal text`. In programs: `zoom in`, `zoom out`, `magnifier` |
 | End the open microphone | `Hey Jarvis, stop listening`, or the tray menu. `hands free on` or the tray menu starts it again |
+| Dictate | Click into a text field and say `Hey Jarvis, dictation on`. End it with `stop dictation` |
 | Drag with the mouse | `drag report to archive`, `drag volume to 70%` or `drag map left 200` (pixels) |
 | Let Claude draw | `draw a house with a tree in paint`. Answer the question with Yes once |
 | Let Claude show you something | `show me where to change the brush size`, `circle the export button` |
@@ -103,9 +104,15 @@ built-in command and no route fits.
   another microphone, or turn hands-free off.
 - **Commands from Claude** can be kept with `Hey Jarvis, save this command`. Then they work without Claude.
 - While a game fills the screen, nothing is recognised.
-- **Long texts:** fastcursor types one spoken sentence at a time and has no commands for corrections. For dictation, the
-  Voice Access of Windows 11 is better (Settings, Accessibility, Speech). Use only one of the two at a time, because both
-  would hear every command.
+- **Dictation:** `Hey Jarvis, dictation on`, or "Turn dictation on" in the tray menu. Then everything that the microphone hears
+  is typed into the focused text field, sentence by sentence, after each pause. A blue sign "Dictating" shows it.
+  - **To end it:** say `stop dictation` or `stop`, or click Stop in the sign. After a restart it is always off.
+  - Say `new line` or `new paragraph`, with a short pause before and after it.
+  - Commands still work with the wake word, for example `Hey Jarvis, press enter` or `Hey Jarvis, undo`.
+  - Other people in the room and videos are typed too, so turn it off when you do not dictate.
+  - It types only when a text field has the focus, never into a password field, and not while a command runs.
+  - There are no commands to correct single words. For long texts, the Voice Access of Windows 11 can do more (Settings,
+    Accessibility, Speech). Use only one of the two at a time, because both hear everything.
 
 **Read aloud.** After a spoken command, questions, answers and errors are also spoken, with the offline voice of Windows.
 While a screen reader such as NVDA or Narrator runs, this is always so. `stop` ends the reading. As long as a text is

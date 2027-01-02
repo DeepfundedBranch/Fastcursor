@@ -327,6 +327,13 @@ def _reaches_shell(step: Step, keys: str, element: Element | None, window: Windo
     return bool(re.search(r"[^\w\s]", before + typed))
 
 
+def takes_text(element: Element | None, window: WindowInfo | None) -> bool:
+    """For a dictation: letters outside a text field are shortcuts in many programs and on many pages."""
+    if element is None or element.role not in _TEXT_FIELDS:
+        return False
+    return element.role != "document" or window is None or window.app not in _TITLE_ONLY_APPS  # it is a page
+
+
 def _is_settings(window: WindowInfo | None, url: str) -> bool:
     app = window.app if window else ""
     return url.startswith(_SETTINGS_PAGES) or app in _SETTINGS_APPS or bool(_SETUP_APP.search(app))

@@ -142,6 +142,11 @@ Written while building, without asking. Each one can be changed.
   keyboard could not go on. "Yes" counts only with the wake word or the key, only as the whole sentence, only when it began
   after the question appeared, and not while the app reads aloud. "No", "cancel" and "stop" always count, because a wrong
   one does no harm.
+- **Dictation is a mode that is off after every start**, so it is not in `settings.toml`. Otherwise everything that is said
+  near the PC would be typed right after the login, into any window.
+- **Dictated words are only text.** They can start no command, except with the wake word. Only "stop" and "stop dictation"
+  count without it, because ending it does no harm. They go only into text fields, because letters are shortcuts in many
+  programs and on many pages. "New line" presses Shift+Enter, because Enter alone sends a message in many programs.
 - **What the app reads aloud can never be a command.** Its own microphone hears it, and a page could contain "Hey
   Jarvis, open ...". So meanwhile only "stop" and "no" count, and the wake word is taken out of every text before it is spoken.
   Any other command ends the reading, so it has to be said twice, but nobody has to wait for the end of a long answer.
@@ -246,7 +251,7 @@ Written while building, without asking. Each one can be changed.
 
 ## Later, not now
 
-- **More for use without hands:** dictation of longer texts with corrections, a grid for places that are no button, and
+- **More for use without hands:** corrections by voice in a dictation, a grid for places that are no button, and
   reading a selected text aloud without Claude.
 - **Chained commands across apps**, for example "open YouTube, open Discord, right-click on a person, mute them". The core
   comes first. It already leaves room for this: every step names its own app and window, so one route can go through

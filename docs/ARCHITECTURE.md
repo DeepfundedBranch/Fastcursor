@@ -47,15 +47,16 @@ no key -> Ears (wake word) -> Voice -> Router, or the answer to a question
 | `guard.py` | `GameGuard(desktop, games, on_found, on_fullscreen)`, `PointerGuard(desktop, control, threshold)` |
 | `steplog.py` | `StepLog(folder)`: `write(source, StepResult)`, `event(name, **data)`, `close()` |
 | `voice.py` | `Voice(recognizer, microphone)`: `record(held, show) -> sound`, `text(sound) -> str`; `Recognizer(folder)`: `load()`, `text(sound) -> str`; `download(folder)` |
-| `ears.py` | `Ears(words, stream, wake, pause_s, heard, sign, problem, allowed)`: `always`, `open`, `arm()`, `disarm()`, `record(held, on_open)`, `close()`; `WakeWord(phrases)`: `after(heard)`, `without(text)` |
+| `ears.py` | `Ears(words, stream, wake, pause_s, heard, sign, problem, allowed)`: `always`, `dictating`, `open`, `arm()`, `disarm()`, `record(held, on_open)`, `close()`; `WakeWord(phrases)`: `after(heard)`, `split(heard)`, `without(text)` |
 | `aloud.py` | `Aloud(ui, desktop, settings)`: the UI, and what it shows is also spoken; `spoken`, `say(*texts)` |
 | `numbers.py` | `Numbers(desktop, executor, ui)`: `show()`, `step(command)`, `clear()`, `again()`, `hide()`; `number(text)`, `place(text)` |
+| `dictation.py` | `steps(text)`: a spoken sentence as text and new lines; `Router.dictate(text)` and `Executor.dictate(text)` type it |
 | `own.py` | commands about the app: `HELP`, `SAVE`, `change(command, settings, size) -> Change \| None`, `help_text(settings, voice)` |
 | `chrome/` | `Chrome(profile_dir, chrome_path)` implements `Browser` |
 | `claude/agent.py` | `ClaudeAgent(backend, executor, ui, usage, desktop, browser, settings, log)`: `run(goal, status, done_steps) -> RunResult` |
 | `claude/sdk_backend.py` | `SdkBackend(settings, usage)` implements `Backend` |
 | `claude/usage.py` | `Usage(file)`: `calls_today`, `add(tier)`, `limit_until`, `set_limit(until)` |
-| `ui/tk_ui.py` | `TkUI(control, on_command, suggest)` implements `UI`; `show_box(on_close)`, `hide_box()`, `answer(words, sure, since) -> bool`, `set_voice(box, wake)`, `set_text_size(percent)`, `set_recording(on, on_stop)`, `set_listening(on)`, `call(fn)`, `mainloop()`, `close()` |
+| `ui/tk_ui.py` | `TkUI(control, on_command, suggest)` implements `UI`; `show_box(on_close)`, `hide_box()`, `answer(words, sure, since) -> bool`, `set_voice(box, wake)`, `set_text_size(percent)`, `set_recording(on, on_stop)`, `set_dictating(on, on_stop)`, `set_listening(on)`, `call(fn)`, `mainloop()`, `close()` |
 | `ui/marks.py` | `Marks(root, fonts)`: `add(mark)`, `clear(notes)`: circles, areas and texts on top of all windows; `Numbers(root, fonts)`: `show(places)` |
 | `win/desktop.py` | `WindowsDesktop()` implements `Desktop` |
 | `win/uia.py` | `Uia`: cached reads, patterns |

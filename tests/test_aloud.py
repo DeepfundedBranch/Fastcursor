@@ -67,6 +67,18 @@ def test_when(aloud, mode, spoken, reader, speaks):
     assert bool(said(desktop)) == speaks
 
 
+def test_the_dictation_sign_is_told_only_to_those_who_do_not_see_it(aloud):
+    ui, desktop, _ = aloud
+    shown = []
+    ui._ui.set_dictating = lambda on, on_stop: shown.append(on)
+    ui.spoken = True
+    ui.set_dictating(True)
+    assert not said(desktop)
+    desktop.reader = True
+    ui.set_dictating(False)
+    assert shown == [True, False] and "Dictation is off." in str(said(desktop))
+
+
 def test_a_tone_for_those_who_do_not_see_the_sign(aloud):
     ui, desktop, _ = aloud
     ui._ui.set_listening = lambda on: None

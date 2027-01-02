@@ -16,8 +16,8 @@ from . import win_style
 from .box import Box
 from .dialogs import Choose, Confirm, Dialog, EditRoute, Question
 from .marks import Marks, Numbers
-from .panel import UNDER_WAY, ListeningSign, Panel, RecordingSign
-from .window import Fonts, new_root
+from .panel import UNDER_WAY, ListeningSign, Panel, StopSign
+from .window import ACCENT, BLACK, RED, Fonts, new_root
 
 log = logging.getLogger(__name__)
 ANSWER_S = 1.0  # the longest wait for the Tk thread
@@ -44,7 +44,8 @@ class TkUI:
         fonts = Fonts(root)
         self._box = Box(root, fonts, on_command, suggest)
         self._panel = Panel(root, fonts, control)
-        self._sign = RecordingSign(root, fonts)
+        self._sign = StopSign(root, fonts, "● Recording", RED)
+        self._dictating = StopSign(root, fonts, "● Dictating", ACCENT, BLACK)
         self._listening = ListeningSign(root, fonts)
         self._dialog = Dialog(root, fonts, control)
         self._marks = Marks(root, fonts)
@@ -54,7 +55,7 @@ class TkUI:
         # A window of its own: the next command, its questions and its Stop must not touch an unsaved route.
         self._form = Dialog(root, fonts, None)
         before = win_style.foreground()
-        self._windows = (self._box, self._panel, self._sign, self._listening, self._dialog, self._form,
+        self._windows = (self._box, self._panel, self._sign, self._dictating, self._listening, self._dialog, self._form,
                          *self._marks.layers, self._numbers.layer)  # fmt: skip
         fonts.larger = win_style.text_scale()
         for window in self._windows:
@@ -213,6 +214,9 @@ class TkUI:
 
     def set_recording(self, on: bool, on_stop: Callable[[], object] | None = None) -> None:
         self.call(lambda: self._sign.set(on, on_stop))
+
+    def set_dictating(self, on: bool, on_stop: Callable[[], object] | None = None) -> None:
+        self.call(lambda: self._dictating.set(on, on_stop))
 
     def set_listening(self, on: bool) -> None:
         self.call(lambda: self._listening.set(on))

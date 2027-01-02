@@ -1,7 +1,7 @@
 """Voice commands without a key: the wake word starts a command, a pause ends it.
 
 Everything stays in RAM on this computer. Words without the wake word are forgotten at once. The only exceptions are
-"stop" and "no", which the app may take while a command runs or asks something.
+"stop" and "no", which the app may take while a command runs or asks something, and everything during a dictation.
 """
 
 from __future__ import annotations
@@ -71,20 +71,27 @@ class WakeWord:
         It counts at the start of a sentence only: "my computer is slow" is no command. `cut`: the text can begin in
         the middle of a sentence.
         """
+        found = self.split(heard, cut)
+        return found and found[1]
+
+    def split(self, heard: str, cut: bool = False) -> tuple[str, str] | None:
+        """Also what was said before the first wake word: "Bye. Computer, stop." -> ("Bye.", "stop.")."""
         words = list(_WORD.finditer(heard))
         plain = [w[0].casefold() for w in words]
-        found = None
+        before = after = None
         for i in range(len(words)):
             begins = heard[words[i - 1].end() : words[i].start()] if i else "" if cut else "."
             if not re.search(r"[.!?]", begins):
                 continue
+            start = words[i].start()
             while i < len(words):
                 if end := next((i + len(p) for p in self._phrases if _fits(p, plain[i:])), 0):
-                    found = heard[words[end - 1].end() :].lstrip(" ,.:;!?-")
+                    before = heard[:start].strip() if before is None else before
+                    after = heard[words[end - 1].end() :].lstrip(" ,.:;!?-")
                 if end or plain[i] not in FILLERS:
                     break
                 i += 1
-        return found
+        return None if after is None else (before, after)
 
     def without(self, text: str) -> str:
         """For the app's own voice: the microphone hears it too."""
@@ -133,7 +140,7 @@ class Ears:
         self._show, self._problem, self._allowed = sign, problem, allowed
         self._pause = max(round(pause_s / FRAME_S), 1)
         self._blocks: queue.SimpleQueue[tuple[float, np.ndarray | None]] = queue.SimpleQueue()
-        self._always, self._closed = False, False
+        self._always, self._dictating, self._closed = False, False, False
         self._armed_until = 0.0
         self._tap: list[np.ndarray] | None = None  # the sound for record()
         self._line: Line | None = None
@@ -151,6 +158,16 @@ class Ears:
     @always.setter
     def always(self, on: bool) -> None:
         self._always = on
+        self._wake_up()
+
+    @property
+    def dictating(self) -> bool:
+        """heard() gets every sentence whole. Without the wake word it is not "sure"."""
+        return self._dictating
+
+    @dictating.setter
+    def dictating(self, on: bool) -> None:
+        self._dictating = on
         self._wake_up()
 
     @property
@@ -194,7 +211,9 @@ class Ears:
             self._thread.start()
 
     def _wanted(self) -> bool:
-        return not self._closed and (self._always or bool(self._armed_until) or self._sound is not None)
+        return not self._closed and (
+            self._always or self._dictating or bool(self._armed_until) or self._sound is not None
+        )
 
     def _sign(self, on: bool) -> None:
         if on != self._shown:
@@ -281,7 +300,7 @@ class Ears:
         self._unchecked += 1
         if self._quiet >= self._pause or len(self._sound) * FRAME_S >= MAX_S:
             self._end()
-        elif not self._woken and not self._armed_until and self._unchecked * FRAME_S >= CHECK_S:
+        elif not (self._woken or self._armed_until or self._dictating) and self._unchecked * FRAME_S >= CHECK_S:
             self._check()
 
     def _check(self) -> None:
@@ -306,7 +325,10 @@ class Ears:
             self.disarm()
             return
         text = self._words(sound)
-        command, sure = self._wake.after(text, cut), bool(self._armed_until) or woken
+        before, command = self._wake.split(text, cut) or ("", None)
+        sure = bool(self._armed_until) or woken
+        if before and self._dictating and not sure:  # "... See you soon. Hey Jarvis, stop dictation."
+            self._heard(before, False, started)
         if command is None and sure:
             command = text
         if command:

@@ -9,7 +9,7 @@ from collections.abc import Callable
 from ..control import RunControl
 from ..model import Status
 from . import win_style
-from .window import ACCENT, BACKGROUND, BAD, BLACK, GOOD, MUTED, RED, TEXT, WARNING, Fonts, Window, fit
+from .window import ACCENT, BACKGROUND, BAD, BLACK, GOOD, MUTED, TEXT, WARNING, Fonts, Window, fit
 
 WIDTH = 380
 MARGIN = 12
@@ -231,16 +231,17 @@ class ListeningSign(Window):
         self.show(area.left + (area.width - self.top.winfo_reqwidth()) // 2, area.top)
 
 
-class RecordingSign(Window):
-    """A red sign at the top of the screen for as long as the recorder's hooks are installed."""
+class StopSign(Window):
+    """At the top of the screen with a Stop button, for as long as a recording or a dictation runs."""
 
-    def __init__(self, root: tk.Tk, fonts: Fonts):
+    def __init__(self, root: tk.Tk, fonts: Fonts, text: str, colour: str, ink: str = TEXT):
+        self._text, self._colour, self._ink = text, colour, ink
         super().__init__(root, fonts, takes_focus=False)
         self._on_stop: Callable[[], object] | None = None
 
     def build(self, body: tk.Frame) -> None:
-        body.configure(bg=RED, padx=self.px(14), pady=self.px(6))
-        self.label(body, "● Recording", bold=True).pack(side="left", padx=(0, self.px(14)))
+        body.configure(bg=self._colour, padx=self.px(14), pady=self.px(6))
+        self.label(body, self._text, bold=True, colour=self._ink).pack(side="left", padx=(0, self.px(14)))
         self.button(body, "Stop", self._stopped, takefocus=False).pack(side="left")
 
     def set(self, on: bool, on_stop: Callable[[], object] | None) -> None:
